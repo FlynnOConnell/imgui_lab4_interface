@@ -24,9 +24,13 @@ dev = ["pytest==9.1.1"]
 [project.scripts]
 lab4 = "imgui_lab4_interface.app:run"
 lab4-scan = "imgui_lab4_interface.catalog:main"
+lab4-shortcut = "imgui_lab4_interface.shortcut:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+imgui_lab4_interface = ["assets/images/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

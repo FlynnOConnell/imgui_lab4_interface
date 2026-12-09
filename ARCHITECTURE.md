@@ -28,6 +28,9 @@
   `pml_utilities/hpc/asap7/run_asap7.sh`, and `submit` checks the files landed whole first. Jobs are kept in
   `jobs.json`.
 - `config.py`: `Settings`, including `machines`, the computers Results catalogs, and `data_dir()`.
+- `shortcut.py`: `main` is `lab4-shortcut`, which writes the Studio launcher (a `.desktop` entry on Linux, a Desktop
+  `.lnk` on Windows) with `assets/images/icon.*`. `scripts/make_icon.py` renders the icon from `pml_seahorse.png`.
+  `ID_LAUNCHER` names the entry and the window's `WM_CLASS` instance, so the desktop shows the icon on the window.
 
 ## Threads
 

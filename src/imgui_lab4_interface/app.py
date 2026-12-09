@@ -38,6 +38,7 @@ from imgui_lab4_interface.database import (
     secrets_path,
 )
 from imgui_lab4_interface.processing import Asap7Params, Job, MescUnit
+from imgui_lab4_interface.shortcut import ID_LAUNCHER
 from imgui_lab4_interface.slices import (
     ADMIN,
     COLUMNS,
@@ -4599,6 +4600,8 @@ def run() -> None:
     """Open the window and block until it is closed."""
     idl.ensure_assets()
     immvision.use_rgb_color_order()
+    ## NOTE: GLFW names the X11 window's WM_CLASS instance from RESOURCE_NAME, and the launcher matches on it
+    os.environ["RESOURCE_NAME"] = ID_LAUNCHER
     app = Lab4App()
     params = hello_imgui.RunnerParams()
     params.app_window_params.window_title = TITLE_WINDOW
