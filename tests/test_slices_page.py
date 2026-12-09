@@ -17,7 +17,6 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("IMGUI_LAB4_HOME", str(tmp_path / "home"))
     (tmp_path / "mount" / ROOT.removeprefix("/biohpc/")).mkdir(parents=True)
     made = Lab4App(Settings(mount_root=str(tmp_path / "mount"), mount_base="/biohpc"))
-    made.work_offline()
     made.page = "slices"
     settle(made)
     yield made

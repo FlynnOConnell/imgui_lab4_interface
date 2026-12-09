@@ -1,4 +1,4 @@
-"""The `lab4` window: a sign-in card, then a page rail. Storage calls run on worker threads."""
+"""The PML Studio window (`studio`, also `lab4`): a page rail that opens on Overview; Lab4 sign-in is a popup. Storage calls run on worker threads."""
 
 import copy
 import json
@@ -21,8 +21,21 @@ from imgui_bundle import hello_imgui, imgui, imgui_ctx, immapp, immvision
 from imgui_bundle import icons_fontawesome_6 as fa
 from imgui_bundle import portable_file_dialogs as pfd
 
-from imgui_lab4_interface import __version__, lab4, processing, viewers
-from imgui_lab4_interface.catalog import KINDS, Catalog, classify_file, scan_machines
+from imgui_lab4_interface import (
+    __version__,
+    environment,
+    lab4,
+    processing,
+    resources,
+    viewers,
+)
+from imgui_lab4_interface.catalog import (
+    KINDS,
+    Catalog,
+    classify_file,
+    classify_local,
+    scan_machines,
+)
 from imgui_lab4_interface.config import (
     BACKENDS,
     REACHES,
@@ -38,6 +51,7 @@ from imgui_lab4_interface.database import (
     secrets_path,
 )
 from imgui_lab4_interface.processing import Asap7Params, Job, MescUnit
+from imgui_lab4_interface.shortcut import DIR_ASSETS
 from imgui_lab4_interface.slices import (
     ADMIN,
     COLUMNS,
@@ -95,7 +109,8 @@ THEME = idl.Theme.dark().replace(
     button_face_hover=(CARD_HOVER.x, CARD_HOVER.y, CARD_HOVER.z, 1.0),
 )
 
-TITLE_WINDOW = "Lab4 · BioHPC"
+TITLE_WINDOW = "PML Studio"
+ASSET_SEAHORSE = "images/pml_seahorse.png"
 SIZE_WINDOW = (1040, 720)
 WIDTH_RAIL_EM = 13
 WIDTH_CAPTION_EM = 9
@@ -112,6 +127,8 @@ STATES_FAILED = (
 )
 # how often Results checks whether another process, e.g. lab4-scan, changed the catalog
 SECONDS_WATCH = 3.0
+# how often Processes re-reads CPU, memory, GPU and process use while it is shown
+SECONDS_USE = 2.0
 # workers that can run for minutes; they get their own threads, so listings and checks never wait behind them
 NAMES_LONG = (
     "transfer",
@@ -128,7 +145,7 @@ NAMES_REACH = {"local": "This computer", "mounted": "Mounted here", "ssh": "SSH"
 
 # rail pages: key, icon, name, subtitle
 PAGES = (
-    ("home", fa.ICON_FA_HOUSE, "Overview", "what this does and where data goes"),
+    ("home", fa.ICON_FA_HOUSE, "Overview", "open data, programs and links"),
     (
         "transfer",
         fa.ICON_FA_CLOUD_ARROW_UP,
@@ -154,6 +171,12 @@ PAGES = (
         "each recording's units, with the runs and results on every machine",
     ),
     (
+        "processes",
+        fa.ICON_FA_LIST_CHECK,
+        "Processes",
+        "this computer's CPU, memory and GPUs, and the programs using them",
+    ),
+    (
         "slices",
         fa.ICON_FA_TABLE,
         "Human slices",
@@ -164,6 +187,40 @@ PAGES = (
         fa.ICON_FA_GEAR,
         "Settings",
         "connection, destinations, viewers and processing",
+    ),
+)
+# pages always in the rail, and pages that are off until turned on in Settings > Pages
+PAGES_FIXED = ("home", "settings")
+PAGES_BETA = ("slices",)
+# Open data choices: name, the viewer (None: the one for the path's kind, from viewers.viewer_for), its arguments
+# before the path, tooltip
+OPENERS = (
+    (
+        "Matching viewer",
+        None,
+        [],
+        "the viewer for what the path holds: the masknmf viewer for masknmf results and ROICaT runs, the Studio "
+        "viewer for the rest",
+    ),
+    ("Studio viewer", "mbo", [], "imaging data, and suite2p and vnoiser results"),
+    (
+        "Studio viewer, ROI drawing",
+        "mbo",
+        ["view", "--widget", "manualroi"],
+        "the Studio viewer with the ROIs panel on, to draw and label ROIs",
+    ),
+    ("Metadata", "mbo", ["view", "--metadata"], "the file's metadata, without images"),
+    (
+        "Trace dashboard",
+        "mbo",
+        ["dashboard"],
+        ".mesc files: each unit's ROI traces as figures for slides",
+    ),
+    (
+        "masknmf viewer",
+        "masknmf",
+        ["view"],
+        "masknmf demixing and classification results, and ROICaT tracking",
     ),
 )
 # overview links: icon, name, url, tooltip
@@ -396,15 +453,35 @@ def scroll_to_cell(column: int) -> None:
     imgui.internal.scroll_to_rect(imgui.internal.get_current_window(), rect, flags)
 
 
+def open_data(
+    settings: Settings, path: Path, viewer: Optional[str], args: list[str]
+) -> tuple[Path, str, Path]:
+    """Launch path in viewer with args, or in the viewer for its kind when viewer is None; returns path, the viewer and its log."""
+    path = path.expanduser()
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found")
+    used, argv = viewers.command_open(settings, path, viewer, args)
+    return path, used, viewers.launch(argv)
+
+
+def kind_of(path: str) -> tuple[str, bool, Optional[str]]:
+    """path, whether it exists, and its kind (catalog.classify_local) for Open data's line under the path."""
+    local = Path(path).expanduser()
+    if not local.exists():
+        return path, False, None
+    return path, True, classify_local(local)
+
+
 class Lab4App:
     """The window's state. Settings are read from the data folder when not given."""
 
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or Settings.load()
         self.storage = open_storage(self.settings)
-        # the Lab4 user, "offline", or "" when signed out
-        self.user = ""
+        # the Lab4 user once signed in, else "offline"
+        self.user = "offline"
         self.error_login = ""
+        self.show_sign_in = False
         self.db: Optional[Lab4Database] = None
         self.schema: Optional[Schema] = None
         self.subject_recordings: list[dict] = []
@@ -546,8 +623,29 @@ class Lab4App:
         self.futures: dict[str, Future] = {}
         self.picker = None
         self.store = idl.JsonPreferenceStore(path=str(data_dir() / "recent.json"))
+        # Open data: the OPENERS index, a typed path, the file dialog, and the paths opened before
+        self.opener = 0
+        self.path_open = ""
+        self.picker_data = None
+        # the typed path's kind once checked: (path, exists, kind)
+        self.kind_open: Optional[tuple[str, bool, Optional[str]]] = None
+        self.store_opened = idl.JsonPreferenceStore(
+            path=str(data_dir() / "opened.json")
+        )
+        # Processes: resources.read_use's last result, when it was asked for, and mbo's render and compute GPUs
+        self.use: Optional[dict] = None
+        self.time_use = 0.0
+        self.processes_psutil: dict = {}
+        self.gpu_roles: Optional[dict] = None
+        self.error_gpu_roles = ""
+        # Settings > Environment: why this python has nothing to update, else the last comparison with upstream
+        self.environment_missing = environment.missing()
+        self.environment: Optional[environment.Environment] = None
+        self.error_environment = ""
+        # settings tab to switch to next frame (the header's update button)
+        self.tab_settings_request: Optional[str] = None
         self.config = idl.FileDialogConfig(
-            title="Lab4",
+            title=TITLE_WINDOW,
             buttons=[],
             theme=THEME,
             header_draw=self.draw_header,
@@ -560,6 +658,27 @@ class Lab4App:
         )
         self.dialog = idl.FileDialog(self.config)
         self.detect_mounts()
+        self.connect()
+        self.check_environment()
+
+    def check_environment(self) -> None:
+        """Compare the environment with its spec upstream, on a worker; nothing to do without one."""
+        if not self.environment_missing:
+            self.submit("environment", environment.read)
+
+    def confirm_update(self) -> None:
+        self.confirm = {
+            "title": "Update and restart?",
+            "lines": environment.lines_confirm(self.environment),
+            "button": "Update",
+            "run": self.update_environment,
+            "args": (),
+        }
+
+    def update_environment(self) -> None:
+        """Hand the update to its own process and quit; it opens the window again when it ends."""
+        environment.start_update(self.environment.dir_env)
+        self.quit()
 
     def detect_mounts(self) -> None:
         self.mounts = None
@@ -568,8 +687,7 @@ class Lab4App:
     def use_mount(self, mount: Mount) -> None:
         self.settings.backend = "mounted"
         self.settings.mount_root = mount.root
-        if self.user:
-            self.connect()
+        self.connect()
 
     def sign_in(self) -> None:
         """Sign in to Lab4 on a worker thread."""
@@ -581,21 +699,12 @@ class Lab4App:
             return
         self.submit("sign_in", self.db.schema)
 
-    def work_offline(self) -> None:
-        """Skip Lab4. Transfers and sidecars still work; registering does not."""
-        self.db = None
-        self.schema = None
-        self.user = "offline"
-        self.connect()
-
     def sign_out(self) -> None:
-        if self.transfer is not None:
-            self.transfer.cancelled = True
-        self.user = ""
+        """Drop the Lab4 connection. Transfers and sidecars keep working; registering and editing Lab4 do not."""
+        self.user = "offline"
         self.db = None
         self.schema = None
         self.lab4, self.registered, self.picked_lab4 = {}, {}, None
-        self.page = "home"
         self.message = ""
 
     def register_problems(self, path: str) -> list[str]:
@@ -986,6 +1095,51 @@ class Lab4App:
             self.message, self.failed = f"{local} not found; is {label} mounted?", True
         else:
             self.open_local(local=local, kind=kind)
+
+    def open_data(self, path: str) -> None:
+        """Open path with the chosen opener on a worker; poll reports it and adds path to the paths opened before."""
+        _, viewer, args, _ = OPENERS[self.opener]
+        self.submit("open_data", open_data, self.settings, Path(path), viewer, args)
+
+    def check_open(self) -> None:
+        """Find the typed path's kind on a worker each time the path changes, for the line under it."""
+        path = self.path_open.strip()
+        checked = self.kind_open is not None and self.kind_open[0] == path
+        if path and not checked and "kind_open" not in self.futures:
+            self.submit("kind_open", kind_of, path)
+
+    def open_data_picker(self, folder: bool) -> None:
+        """A file dialog for Open data; poll opens its result."""
+        if self.picker_data is not None:
+            return
+        start = self.store_opened.default_dir() or str(Path.home())
+        self.picker_data = (
+            pfd.select_folder("Open folder", start)
+            if folder
+            else pfd.open_file("Open file", start, ["All Files", "*"])
+        )
+
+    def refresh_use(self) -> None:
+        """Re-read CPU, memory, GPU and process use, at most every SECONDS_USE; mbo's GPU roles once."""
+        if self.gpu_roles is None and not self.error_gpu_roles:
+            executable = viewers.resolve(self.settings.command_mbo)
+            if executable is None:
+                self.error_gpu_roles = f"{self.settings.command_mbo} not found; set its path in Settings > Viewers"
+            elif "gpu_roles" not in self.futures:
+                self.submit("gpu_roles", resources.read_gpu_roles, executable)
+        if time.time() - self.time_use < SECONDS_USE or "use" in self.futures:
+            return
+        self.time_use = time.time()
+        self.submit("use", resources.read_use, self.processes_psutil)
+
+    def stop_process(self, row: dict) -> None:
+        """Stop a Studio or mbo process on a worker."""
+        self.submit(
+            "stop",
+            resources.stop,
+            row,
+            viewers.resolve(self.settings.command_mbo),
+        )
 
     def open_dataset(self, path: str, kind: str) -> None:
         """Open path in the viewer for its kind."""
@@ -1443,14 +1597,41 @@ class Lab4App:
                 elif unset and not self.mounts and not self.detected:
                     # nothing is mounted here, so reach BioHPC over ssh
                     self.settings.backend = "ssh"
-                    if self.user:
-                        self.connect()
+                    self.connect()
                 self.detected = True
+            elif name == "open_data":
+                if error is not None:
+                    self.message, self.failed = str(error), True
+                else:
+                    path, viewer, log = future.result()
+                    self.store_opened.record_selection(
+                        idl.DialogResult(paths=[str(path)])
+                    )
+                    self.message, self.failed = (
+                        f"opened {path.name} in the {viewers.VIEWERS[viewer][1]} (log: {log})",
+                        False,
+                    )
+            elif name == "kind_open":
+                self.kind_open = None if error is not None else future.result()
+            elif name == "use":
+                self.use = None if error is not None else future.result()
+                if error is not None:
+                    self.message, self.failed = f"cannot read use: {error}", True
+            elif name == "environment":
+                self.environment = None if error is not None else future.result()
+                self.error_environment = "" if error is None else str(error)
+            elif name == "gpu_roles":
+                self.gpu_roles = None if error is not None else future.result()
+                self.error_gpu_roles = "" if error is None else str(error)
+            elif name == "stop":
+                self.time_use = 0.0
+                if error is not None:
+                    self.message, self.failed = f"cannot stop: {error}", True
             elif name == "sign_in":
                 if error is None:
                     self.schema = future.result()
                     self.user = self.schema.user
-                    self.connect()
+                    self.show_sign_in = False
                     self.load_lab4()
                 else:
                     self.db = None
@@ -1694,6 +1875,12 @@ class Lab4App:
                         f"wrote {len(self.rows_slices[table])} {table} to {chosen}",
                         False,
                     )
+        if self.picker_data is not None and self.picker_data.ready():
+            chosen = self.picker_data.result()
+            self.picker_data = None
+            chosen = chosen[0] if isinstance(chosen, list) and chosen else chosen
+            if chosen:
+                self.open_data(chosen)
         if self.picker is not None and self.picker.ready():
             chosen = self.picker.result()
             chosen = chosen if isinstance(chosen, list) else [chosen]
@@ -1984,47 +2171,88 @@ class Lab4App:
         """Name, version, user and storage status."""
         em = imgui.get_font_size()
         imgui.dummy(imgui.ImVec2(0, 0.2 * em))
+        hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
+        imgui.same_line(0, 0.5 * em)
+        imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
         imgui.push_font(None, 1.5 * em)
-        imgui.text_colored(ACCENT, f"{fa.ICON_FA_FLASK}  Lab4")
+        imgui.text_colored(ACCENT, "Studio")
         imgui.pop_font()
         imgui.same_line(0, 0.6 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
         imgui.text_disabled(f"v{__version__}")
-        if self.user:
-            if self.status is None:
-                color, state = DIM, "checking"
-            elif (
-                self.settings.backend == "mounted"
-                and not self.settings.mount_root.strip()
-            ):
-                color, state = WARN, "not set up"
-            elif self.status:
-                color, state = ERROR, "unreachable"
-            else:
-                color, state = OK, "connected"
-            text = f"{fa.ICON_FA_USER}  {self.user}    {fa.ICON_FA_CIRCLE}  {self.settings.backend}: {state}"
-            imgui.same_line()
-            room = imgui.get_content_region_avail().x - imgui.calc_text_size(text).x
-            imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, room))
-            imgui.text_colored(color, text)
+        if self.status is None:
+            color, state = DIM, "checking"
+        elif (
+            self.settings.backend == "mounted"
+            and not self.settings.mount_root.strip()
+        ):
+            color, state = WARN, "not set up"
+        elif self.status:
+            color, state = ERROR, "unreachable"
+        else:
+            color, state = OK, "connected"
+        text = f"{fa.ICON_FA_CIRCLE}  {self.settings.backend}: {state}"
+        text_user = f"{fa.ICON_FA_USER}  " + (
+            self.user if self.schema is not None else "Sign in to Lab4"
+        )
+        spacing = imgui.get_style().item_spacing.x
+        width_user = (
+            imgui.calc_text_size(text_user).x
+            + 2 * imgui.get_style().frame_padding.x
+        )
+        text_update = f"{fa.ICON_FA_CIRCLE_ARROW_UP}  update"
+        update = self.environment is not None and not self.environment.blocked
+        width_update = (
+            imgui.calc_text_size(text_update).x
+            + 2 * imgui.get_style().frame_padding.x
+            + 2 * spacing
+            if update
+            else 0.0
+        )
+        imgui.same_line()
+        room = (
+            imgui.get_content_region_avail().x
+            - imgui.calc_text_size(text).x
+            - width_user
+            - width_update
+            - 2 * spacing
+        )
+        imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, room))
+        if update:
+            if imgui.small_button(text_update):
+                self.page, self.tab_settings_request = "settings", "Environment"
             if imgui.is_item_hovered():
-                lab = (
-                    f"Lab4: {self.db.credentials.label()}"
-                    if self.db
-                    else "Lab4: offline"
-                )
+                count = len(self.environment.pending)
                 idl.wrapped_tooltip(
-                    f"{lab}\n{self.storage.label}"
-                    + (f": {self.status}" if self.status else "")
+                    f"{count} package{'s' if count != 1 else ''} to update; see Settings > Environment"
                 )
-        draw_wrapped("Move PML data to BioHPC with Lab4 metadata", DIM)
+            imgui.same_line(0, 2 * spacing)
+        if self.schema is None:
+            if imgui.small_button(text_user):
+                self.show_sign_in = True
+            if imgui.is_item_hovered():
+                idl.wrapped_tooltip(
+                    "needed to register recordings and edit their Lab4 details"
+                )
+        else:
+            imgui.text_colored(DIM, text_user)
+        imgui.same_line(0, 2 * spacing)
+        imgui.text_colored(color, text)
+        if imgui.is_item_hovered():
+            lab = (
+                f"Lab4: {self.db.credentials.label()}"
+                if self.db
+                else "Lab4: offline"
+            )
+            idl.wrapped_tooltip(
+                f"{lab}\n{self.storage.label}"
+                + (f": {self.status}" if self.status else "")
+            )
+        draw_wrapped("Open, move and process PML data", DIM)
 
     def draw_body(self) -> None:
-        """The sign-in card, or the rail and current page. Esc goes back to Overview, once no slice cell is outlined."""
+        """The rail and current page, and the sign-in popup. Esc goes back to Overview, once no slice cell is outlined."""
         self.poll()
-        if not self.user:
-            self.draw_login()
-            return
         outlined = self.page == "slices" and self.cell is not None
         if (
             imgui.is_key_pressed(imgui.Key.escape)
@@ -2089,78 +2317,56 @@ class Lab4App:
                     self.confirm = None
                     imgui.close_current_popup()
             imgui.end_popup()
-
-    def draw_login(self) -> None:
-        """Sign-in card: credentials file, Sign In, Work offline."""
-        em = imgui.get_font_size()
-        imgui.dummy(imgui.ImVec2(0, 3 * em))
-        avail = imgui.get_content_region_avail().x
-        width = min(avail, WIDTH_LOGIN_EM * em)
-        imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, (avail - width) / 2))
-        imgui.push_style_color(imgui.Col_.child_bg, CARD)
-        imgui.push_style_var(imgui.StyleVar_.child_rounding, 8.0)
-        imgui.push_style_var(
-            imgui.StyleVar_.window_padding, imgui.ImVec2(1.2 * em, 1.0 * em)
-        )
-        flags = (
-            imgui.ChildFlags_.borders
-            | imgui.ChildFlags_.auto_resize_y
-            | imgui.ChildFlags_.always_use_window_padding
-        )
-        with imgui_ctx.begin_child(
-            "##login", imgui.ImVec2(width, 0), flags, imgui.WindowFlags_.no_scrollbar
-        ):
-            idl.center_text(f"{fa.ICON_FA_LOCK}  Lab4 · BioHPC sign in", ACCENT)
-            idl.center_text("move data, attach metadata, register recordings", DIM)
-            imgui.dummy(imgui.ImVec2(0, 0.3 * em))
-            imgui.separator()
-            imgui.dummy(imgui.ImVec2(0, 0.3 * em))
-            full = imgui.get_content_region_avail().x
-            path = secrets_path()
-            imgui.text_colored(DIM, f"{fa.ICON_FA_KEY}  Credentials")
-            draw_wrapped(str(path), PATH if path.is_file() else ERROR)
-            if not path.is_file():
-                draw_wrapped(
-                    "Download your credentials from the Lab4 workspace and save them here.",
-                    DIM,
-                )
-            else:
-                try:
-                    credentials = Credentials.load(path)
-                except (OSError, ValueError, KeyError) as e:
-                    draw_wrapped(f"unreadable: {e}", ERROR)
-                else:
-                    local = credentials.host in ("127.0.0.1", "localhost", "::1")
-                    draw_wrapped(
-                        f"signs in as {credentials.label()}"
-                        + ("" if local else "  (remote server)"),
-                        DIM if local else WARN,
-                    )
-            if self.error_login:
-                draw_wrapped(
-                    f"{fa.ICON_FA_CIRCLE_EXCLAMATION}  {self.error_login}", ERROR
-                )
-            imgui.dummy(imgui.ImVec2(0, 0.4 * em))
-            signing_in = "sign_in" in self.futures
-            imgui.begin_disabled(signing_in or not path.is_file())
-            idl.push_button_style(THEME, primary=True)
-            if imgui.button(
-                "Signing in..." if signing_in else "Sign In",
-                imgui.ImVec2(full, 1.9 * em),
+        if self.show_sign_in and not imgui.is_popup_open("###sign_in"):
+            imgui.open_popup("###sign_in")
+        if imgui.begin_popup_modal(
+            "Sign in to Lab4###sign_in", None, imgui.WindowFlags_.always_auto_resize
+        )[0]:
+            self.draw_sign_in()
+            if imgui.button("Cancel", imgui.ImVec2(WIDTH_LOGIN_EM * em, 0)) or (
+                imgui.is_key_pressed(imgui.Key.escape)
             ):
-                self.sign_in()
-            idl.pop_button_style()
-            imgui.end_disabled()
-            imgui.begin_disabled(signing_in)
-            if imgui.button("Work offline", imgui.ImVec2(full, 1.7 * em)):
-                self.work_offline()
-            imgui.end_disabled()
-            if imgui.is_item_hovered():
-                idl.wrapped_tooltip(
-                    "transfers and sidecars work without Lab4; registering does not"
+                self.show_sign_in = False
+            if not self.show_sign_in:
+                imgui.close_current_popup()
+            imgui.end_popup()
+
+    def draw_sign_in(self) -> None:
+        """The credentials file, who it signs in as, and Sign In."""
+        em = imgui.get_font_size()
+        width = WIDTH_LOGIN_EM * em
+        path = secrets_path()
+        imgui.text_colored(DIM, f"{fa.ICON_FA_KEY}  Credentials")
+        draw_wrapped(str(path), PATH if path.is_file() else ERROR)
+        if not path.is_file():
+            draw_wrapped(
+                "Download your credentials from the Lab4 workspace and save them here.",
+                DIM,
+            )
+        else:
+            try:
+                credentials = Credentials.load(path)
+            except (OSError, ValueError, KeyError) as e:
+                draw_wrapped(f"unreadable: {e}", ERROR)
+            else:
+                local = credentials.host in ("127.0.0.1", "localhost", "::1")
+                draw_wrapped(
+                    f"signs in as {credentials.label()}"
+                    + ("" if local else "  (remote server)"),
+                    DIM if local else WARN,
                 )
-        imgui.pop_style_var(2)
-        imgui.pop_style_color()
+        if self.error_login:
+            draw_wrapped(f"{fa.ICON_FA_CIRCLE_EXCLAMATION}  {self.error_login}", ERROR)
+        imgui.dummy(imgui.ImVec2(width, 0.4 * em))
+        signing_in = "sign_in" in self.futures
+        imgui.begin_disabled(signing_in or not path.is_file())
+        idl.push_button_style(THEME, primary=True)
+        if imgui.button(
+            "Signing in..." if signing_in else "Sign In", imgui.ImVec2(width, 1.9 * em)
+        ):
+            self.sign_in()
+        idl.pop_button_style()
+        imgui.end_disabled()
 
     def draw_rail(self) -> None:
         """Page buttons, then recent sources; clicking one adds it to Transfer."""
@@ -2169,6 +2375,8 @@ class Lab4App:
         imgui.push_style_var(imgui.StyleVar_.button_text_align, imgui.ImVec2(0.0, 0.5))
         imgui.push_style_var(imgui.StyleVar_.frame_rounding, 5.0)
         for key, icon, name, hint in PAGES:
+            if not self.shows(key):
+                continue
             lit = key == self.page
             imgui.push_style_color(imgui.Col_.button, LIT if lit else CLEAR)
             imgui.push_style_color(
@@ -2176,8 +2384,9 @@ class Lab4App:
             )
             imgui.push_style_color(imgui.Col_.button_active, LIT)
             imgui.push_style_color(imgui.Col_.text, ACCENT if lit else TEXT)
+            beta = " (beta)" if key in PAGES_BETA else ""
             if imgui.button(
-                f"{icon}   {name}##rail_{key}", imgui.ImVec2(width, 2.2 * em)
+                f"{icon}   {name}{beta}##rail_{key}", imgui.ImVec2(width, 2.2 * em)
             ):
                 self.page = key
             imgui.pop_style_color(4)
@@ -2225,6 +2434,8 @@ class Lab4App:
             self.draw_lab4()
         elif key == "results":
             self.draw_results()
+        elif key == "processes":
+            self.draw_processes()
         elif key == "slices":
             self.draw_slices()
         else:
@@ -2312,24 +2523,10 @@ class Lab4App:
         )
 
     def draw_home(self) -> None:
-        """Page cards, links, destinations and the files a transfer writes."""
+        """Open data, programs, links, destinations and the files a transfer writes."""
         em = imgui.get_font_size()
-        pages = [
-            page
-            for page in PAGES
-            if page[0] in ("transfer", "browse", "recordings", "results", "slices")
-        ]
-        i = draw_cards([(icon, name, hint) for key, icon, name, hint in pages])
-        if i is not None:
-            self.page = pages[i][0]
+        self.draw_open_data()
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
-        draw_wrapped(
-            "Transfer copies data to BioHPC with a metadata sidecar beside it. Browse storage opens datasets, adds "
-            "sidecars to data already there, and registers .h5 files in Lab4. Results lists each recording's units "
-            "with the pipeline runs and figures found on your machines. Human slices tracks each slice from patient "
-            "to assay (demo data).",
-            DIM,
-        )
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         imgui.text_colored(ACCENT, f"{fa.ICON_FA_LINK}  Links")
         draw_hint("opens in your browser")
@@ -2368,6 +2565,197 @@ class Lab4App:
                 imgui.table_next_column()
                 imgui.text_wrapped(text)
             imgui.end_table()
+
+    def draw_open_data(self) -> None:
+        """The opener, File and Folder, a typed path with the viewer it opens in, and the paths opened before."""
+        self.check_open()
+        em = imgui.get_font_size()
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_FOLDER_OPEN}  Open data")
+        draw_hint(
+            "opens in its own window; set each viewer's command in Settings > Viewers"
+        )
+        spacing = imgui.get_style().item_spacing.x
+        width_button = 8 * em
+        imgui.set_next_item_width(
+            imgui.get_content_region_avail().x - 2 * (width_button + spacing)
+        )
+        names = [name for name, _, _, _ in OPENERS]
+        _, self.opener = imgui.combo("##opener", self.opener, names)
+        if imgui.is_item_hovered():
+            idl.wrapped_tooltip(OPENERS[self.opener][3])
+        idl.push_button_style(THEME, primary=True)
+        imgui.same_line()
+        if imgui.button(f"{fa.ICON_FA_FILE}  File", imgui.ImVec2(width_button, 0)):
+            self.open_data_picker(folder=False)
+        imgui.same_line()
+        if imgui.button(f"{fa.ICON_FA_FOLDER}  Folder", imgui.ImVec2(width_button, 0)):
+            self.open_data_picker(folder=True)
+        idl.pop_button_style()
+        imgui.set_next_item_width(
+            imgui.get_content_region_avail().x - width_button - spacing
+        )
+        entered, self.path_open = imgui.input_text_with_hint(
+            "##path_open",
+            "or paste a path",
+            self.path_open,
+            imgui.InputTextFlags_.enter_returns_true,
+        )
+        path = self.path_open.strip()
+        found = self.kind_open if self.kind_open and self.kind_open[0] == path else None
+        imgui.same_line()
+        imgui.begin_disabled(not path or (found is not None and not found[1]))
+        if imgui.button("Open##path_open", imgui.ImVec2(width_button, 0)) or (
+            entered and path
+        ):
+            self.open_data(path)
+        imgui.end_disabled()
+        if found is not None and not found[1]:
+            draw_wrapped("not found", ERROR)
+        elif found is not None:
+            _, viewer, _, _ = OPENERS[self.opener]
+            kind = found[2]
+            opens = viewers.VIEWERS[viewer or viewers.viewer_for(kind)][1]
+            draw_wrapped(
+                f"Opens in the {opens}" + (f" ({KINDS[kind][2]})" if kind else ""), DIM
+            )
+        opened = [p for p in self.store_opened.recent() if p][:5]
+        if opened:
+            imgui.text_disabled("Recent")
+            for i, recent in enumerate(opened):
+                imgui.same_line()
+                if imgui.small_button(f"{Path(recent).name or recent}##opened_{i}"):
+                    self.open_data(recent)
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(recent)
+
+    def draw_processes(self) -> None:
+        """CPU and memory, each GPU, then the Studio's and mbo's running programs and other GPU users."""
+        self.refresh_use()
+        em = imgui.get_font_size()
+        if self.use is None:
+            imgui.text_disabled("reading...")
+            return
+        machine = self.use["machine"]
+        width_label = 7 * em
+        width_bar = imgui.get_content_region_avail().x - width_label
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_SERVER}  This computer")
+        imgui.text("CPU")
+        imgui.same_line(width_label)
+        imgui.progress_bar(
+            machine["cpu_pct"] / 100,
+            imgui.ImVec2(width_bar, 0),
+            f"{machine['cpu_pct']:.0f}% of {machine['cores']} cores",
+        )
+        imgui.text("Memory")
+        imgui.same_line(width_label)
+        imgui.progress_bar(
+            machine["memory_used_gb"] / machine["memory_total_gb"],
+            imgui.ImVec2(width_bar, 0),
+            f"{machine['memory_used_gb']:.1f} of {machine['memory_total_gb']:.1f} GB",
+        )
+        imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_BOLT}  GPUs")
+        draw_hint(
+            "renders: the GPU mbo's viewer draws with. computes: the GPU suite2p and cellpose run on."
+        )
+        if not self.use["gpus"]:
+            draw_wrapped("No NVIDIA GPU: nvidia-smi is not installed.", DIM)
+        roles = self.gpu_roles or {}
+        for gpu in self.use["gpus"]:
+            jobs = [
+                role
+                for role, key in (("renders", "render"), ("computes", "compute"))
+                if roles.get(key, {}).get("name") == gpu["name"]
+            ]
+            imgui.text(f"{gpu['index']}  {gpu['name']}")
+            imgui.same_line()
+            imgui.text_disabled(
+                f"{gpu['util_pct']:.0f}% use, {gpu['temp_c']:.0f} °C"
+                + (f", {' and '.join(jobs)}" if jobs else "")
+            )
+            imgui.progress_bar(
+                gpu["used_mb"] / gpu["total_mb"],
+                imgui.ImVec2(-1, 0),
+                f"{gpu['used_mb'] / 1e3:.1f} of {gpu['total_mb'] / 1e3:.1f} GB",
+            )
+        if self.error_gpu_roles:
+            draw_wrapped(f"mbo gpu: {self.error_gpu_roles}", DIM)
+        imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_LIST}  Programs")
+        draw_hint(
+            "viewers the Studio opened and mbo's background tasks, e.g. suite2p or Save As"
+        )
+        rows = self.use["processes"]
+        if not rows:
+            draw_wrapped("Nothing the Studio or mbo started is running.", DIM)
+        flags = imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_h
+        if rows and imgui.begin_table("##processes", 7, flags):
+            imgui.table_setup_column("Program", imgui.TableColumnFlags_.width_stretch)
+            for name in ("Running", "CPU", "Memory", "GPU memory", ""):
+                imgui.table_setup_column(name, imgui.TableColumnFlags_.width_fixed)
+            imgui.table_setup_column("Status", imgui.TableColumnFlags_.width_stretch)
+            imgui.table_headers_row()
+            for row in rows:
+                imgui.table_next_row()
+                imgui.table_next_column()
+                imgui.text(f"{row['name']}  {Path(row['what']).name or row['what']}")
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(
+                        f"pid {row['pid']}, from {row['source']}\n{row['what']}"
+                    )
+                imgui.table_next_column()
+                imgui.text(resources.format_age(row["started"]))
+                imgui.table_next_column()
+                imgui.text(f"{row['cpu_pct']:.0f}%")
+                imgui.table_next_column()
+                imgui.text(f"{row['rss_gb']:.1f} GB")
+                imgui.table_next_column()
+                imgui.text(f"{row['gpu_mb'] / 1e3:.1f} GB" if row["gpu_mb"] else "")
+                imgui.table_next_column()
+                if row["log"] and imgui.small_button(
+                    f"{fa.ICON_FA_FILE_LINES}##log_{row['pid']}"
+                ):
+                    self.open_local(local=Path(row["log"]), kind=None)
+                if row["log"] and imgui.is_item_hovered():
+                    idl.wrapped_tooltip(f"open the log\n{row['log']}")
+                imgui.same_line()
+                imgui.begin_disabled("stop" in self.futures)
+                if imgui.small_button(f"{fa.ICON_FA_STOP}##stop_{row['pid']}"):
+                    self.stop_process(row)
+                imgui.end_disabled()
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(f"stop {row['name']} (pid {row['pid']})")
+                imgui.table_next_column()
+                if row["progress"] is not None:
+                    imgui.progress_bar(
+                        row["progress"], imgui.ImVec2(-1, 0), row["status"]
+                    )
+                else:
+                    imgui.text_disabled(row["status"])
+            imgui.end_table()
+        others = self.use["gpu_others"]
+        if others:
+            imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+            imgui.text_colored(ACCENT, f"{fa.ICON_FA_USERS}  Other GPU users")
+            draw_hint("processes on the GPU that the Studio and mbo did not start")
+            if imgui.begin_table("##gpu_others", 3, flags):
+                imgui.table_setup_column(
+                    "Process", imgui.TableColumnFlags_.width_stretch
+                )
+                imgui.table_setup_column("pid", imgui.TableColumnFlags_.width_fixed)
+                imgui.table_setup_column(
+                    "GPU memory", imgui.TableColumnFlags_.width_fixed
+                )
+                imgui.table_headers_row()
+                for other in others:
+                    imgui.table_next_row()
+                    imgui.table_next_column()
+                    imgui.text(other["name"])
+                    imgui.table_next_column()
+                    imgui.text(str(other["pid"]))
+                    imgui.table_next_column()
+                    imgui.text(f"{other['gpu_mb'] / 1e3:.1f} GB")
+                imgui.end_table()
 
     def draw_transfer(self) -> None:
         """The four transfer steps, then progress."""
@@ -3036,10 +3424,9 @@ class Lab4App:
         """Refresh and filter, a row per Lab4 recording, then the picked one's details to edit."""
         em = imgui.get_font_size()
         if self.schema is None:
-            draw_wrapped(
-                "Offline: sign in to Lab4 to see its recordings and edit their details.",
-                DIM,
-            )
+            draw_wrapped("Sign in to Lab4 to list its recordings and edit them.", DIM)
+            imgui.dummy(imgui.ImVec2(0, 0.4 * em))
+            self.draw_sign_in()
             return
         loading = "lab4_rows" in self.futures
         imgui.begin_disabled(loading)
@@ -3594,16 +3981,158 @@ class Lab4App:
                 ("Destinations", self.draw_destinations),
                 ("Machines", self.draw_machines),
                 ("Viewers", self.draw_viewers),
+                ("Pages", self.draw_pages_settings),
                 ("Processing", self.draw_processing_settings),
+                ("Environment", self.draw_environment),
             )
             for name, draw in tabs:
-                if imgui.begin_tab_item(name)[0]:
+                flags = (
+                    imgui.TabItemFlags_.set_selected
+                    if self.tab_settings_request == name
+                    else 0
+                )
+                if imgui.begin_tab_item(name, None, flags)[0]:
                     imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
                     draw()
                     imgui.end_tab_item()
             imgui.end_tab_bar()
+        self.tab_settings_request = None
         imgui.dummy(imgui.ImVec2(0, 0.6 * imgui.get_font_size()))
         draw_wrapped(f"Save writes all tabs to {data_dir() / 'settings.json'}", DIM)
+
+    def draw_environment(self) -> None:
+        """The packages of the pml_envs environment against upstream, and Update and restart."""
+        em = imgui.get_font_size()
+        if self.environment_missing:
+            draw_wrapped(f"Nothing to update here: {self.environment_missing}.", WARN)
+            draw_wrapped("The installer makes an environment that updates from this tab:", DIM)
+            imgui.text_colored(CODE, environment.INSTALL_HINT)
+            return
+        checking = "environment" in self.futures
+        found = self.environment
+        if found is None:
+            if checking:
+                imgui.text_colored(DIM, "comparing with pml_envs main")
+            else:
+                draw_wrapped(f"cannot read the environment: {self.error_environment}", ERROR)
+                if imgui.button("Check again"):
+                    self.check_environment()
+            return
+        extras = ", ".join(found.extras) or "none"
+        imgui.text_colored(PATH, str(found.dir_env))
+        imgui.same_line()
+        imgui.text_disabled(f"envs/{found.source}, extras: {extras}")
+        last = found.last_update
+        if last is not None:
+            draw_wrapped(
+                f"last update {last.when:%Y-%m-%d %H:%M}: {last.line}"
+                + ("" if last.ok else f"  (log: {last.path})"),
+                DIM if last.ok else ERROR,
+            )
+        torch = found.torch
+        if torch is not None and torch.error:
+            draw_wrapped(f"torch does not import: {torch.error}", ERROR)
+        elif torch is not None:
+            # macOS has no CUDA; anywhere else a torch without it is PyPI's build or a missing driver
+            expected = torch.cuda or sys.platform == "darwin"
+            imgui.text_colored(
+                DIM if expected else WARN,
+                f"torch {torch.version}, CUDA {'available' if torch.cuda else 'not available'}",
+            )
+        if found.pyproject_differs and found.pending:
+            draw_wrapped(
+                "pyproject.toml here differs from upstream's (edited on this machine, or changed upstream). "
+                f"The update replaces it and keeps a copy in {found.dir_env / '.pml-backup'}.",
+                WARN,
+            )
+        imgui.dummy(imgui.ImVec2(0, 0.3 * em))
+        pending = found.pending
+        if found.error_remote:
+            draw_wrapped(found.error_remote, ERROR)
+        elif pending:
+            count = len(pending)
+            imgui.text_colored(
+                ACCENT, f"{count} package{'s' if count != 1 else ''} to update"
+            )
+        else:
+            imgui.text_colored(OK, "up to date with pml_envs main")
+        flags = (
+            imgui.TableFlags_.row_bg
+            | imgui.TableFlags_.borders_inner_h
+            | imgui.TableFlags_.sizing_fixed_fit
+        )
+        if found.changes and imgui.begin_table("##environment", 4, flags):
+            for name in ("package", "installed", "after update", ""):
+                imgui.table_setup_column(name)
+            imgui.table_headers_row()
+            for change in found.changes:
+                moved = change.kind in ("by hand", "update", "new")
+                color = (
+                    WARN if change.kind == "by hand" else ACCENT if moved else DIM
+                )
+                imgui.table_next_row()
+                imgui.table_next_column()
+                imgui.text_colored(TEXT if change.git else DIM, change.name)
+                imgui.table_next_column()
+                imgui.text_colored(DIM, change.installed or "not installed")
+                imgui.table_next_column()
+                imgui.text_colored(color if moved else DIM, change.target)
+                imgui.table_next_column()
+                imgui.text_colored(color, change.kind)
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(environment.KINDS[change.kind])
+            imgui.end_table()
+        if found.programs:
+            imgui.dummy(imgui.ImVec2(0, 0.3 * em))
+            draw_wrapped(
+                "Other programs running from this environment. They keep the code they loaded until restarted"
+                + (
+                    ", and on Windows the update cannot replace files they hold open."
+                    if sys.platform == "win32"
+                    else "."
+                ),
+                WARN,
+            )
+            for program in found.programs:
+                imgui.text_colored(DIM, f"{program.pid}  {program.command}")
+        imgui.dummy(imgui.ImVec2(0, 0.4 * em))
+        blocked = found.blocked
+        imgui.begin_disabled(bool(blocked) or checking)
+        idl.push_button_style(THEME, primary=True)
+        if imgui.button(f"{fa.ICON_FA_CIRCLE_ARROW_UP}  Update and restart"):
+            self.confirm_update()
+        idl.pop_button_style()
+        imgui.end_disabled()
+        imgui.same_line()
+        imgui.begin_disabled(checking)
+        if imgui.button("Check again"):
+            self.check_environment()
+        imgui.end_disabled()
+        if blocked and pending:
+            imgui.same_line()
+            imgui.text_colored(WARN, blocked)
+
+    def shows(self, key: str) -> bool:
+        """Whether page key is in the rail: always for PAGES_FIXED, else as Settings > Pages says, off for beta pages."""
+        return key in PAGES_FIXED or self.settings.pages.get(key, key not in PAGES_BETA)
+
+    def draw_pages_settings(self) -> None:
+        """A checkbox per page that can leave the rail."""
+        draw_wrapped("Pages to show in the rail. Beta pages are incomplete and start off.", DIM)
+        imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
+        for key, icon, name, hint in PAGES:
+            if key in PAGES_FIXED:
+                continue
+            changed, shown = imgui.checkbox(
+                f"{icon}  {name}##page_{key}", self.shows(key)
+            )
+            if changed:
+                self.settings.pages[key] = shown
+            imgui.same_line()
+            if key in PAGES_BETA:
+                imgui.text_colored(WARN, "beta")
+                imgui.same_line()
+            imgui.text_disabled(hint)
 
     def draw_slices(self) -> None:
         """The slices, patients and assays tables, then details and files for the picked row."""
@@ -4536,14 +5065,14 @@ class Lab4App:
         em = imgui.get_font_size()
         imgui.separator()
         imgui.spacing()
-        problems = self.problems() if self.user else []
-        label = self.label_action() if self.user else None
+        problems = self.problems()
+        label = self.label_action()
         spacing = imgui.get_style().item_spacing.x
         padding = 2 * imgui.get_style().frame_padding.x + 1.5 * em
-        text_out = f"{fa.ICON_FA_POWER_OFF}  Sign out"
+        text_out = f"{fa.ICON_FA_POWER_OFF}  Sign out of Lab4"
         widths = [
             imgui.calc_text_size(t).x + padding
-            for t in [text_out if self.user else None, "Quit", label]
+            for t in [text_out if self.schema is not None else None, "Quit", label]
             if t
         ]
         height = 1.7 * em
@@ -4557,9 +5086,7 @@ class Lab4App:
         )
         imgui.table_next_row()
         imgui.table_next_column()
-        if not self.user:
-            idl.text_wrapped_colored(DIM, "sign in to continue")
-        elif problems and label is not None:
+        if problems and label is not None:
             for problem in problems[:3]:
                 idl.text_wrapped_colored(WARN, f"{fa.ICON_FA_CIRCLE_INFO}  {problem}")
         elif self.message and self.failed:
@@ -4575,11 +5102,13 @@ class Lab4App:
             )
         imgui.table_next_column()
         idl.push_button_style(dialog.theme, primary=False)
-        if self.user:
+        if self.schema is not None:
             if imgui.button(text_out, imgui.ImVec2(widths[0], height)):
                 self.sign_out()
             imgui.same_line()
-        if imgui.button("Quit", imgui.ImVec2(widths[1 if self.user else 0], height)):
+        if imgui.button(
+            "Quit", imgui.ImVec2(widths[1 if self.schema is not None else 0], height)
+        ):
             dialog.cancel()
         idl.pop_button_style()
         if label is not None:
@@ -4597,6 +5126,7 @@ class Lab4App:
 
 def run() -> None:
     """Open the window and block until it is closed."""
+    hello_imgui.add_assets_search_path(str(DIR_ASSETS))
     idl.ensure_assets()
     immvision.use_rgb_color_order()
     app = Lab4App()

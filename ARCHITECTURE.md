@@ -2,10 +2,24 @@
 
 ## Modules
 
-- `app.py`: `Lab4App`, the window. An `imgui_data_loader.FileDialog` hosts it through `header_draw`, `body_draw`
-  and `footer_draw`. The body shows the sign-in card until Lab4 accepts the credentials (or the user works
-  offline), then the rail and the current page. The footer shows why the page's action is blocked (`problems()`)
-  or the last message, then Sign out, Quit and the action (`label_action()` / `act()`).
+- `app.py`: `Lab4App`, the PML Studio window (`studio`, also `lab4`). An `imgui_data_loader.FileDialog` hosts it through `header_draw`, `body_draw`
+  and `footer_draw`. The body is the rail and the current page; it opens on Overview without Lab4. The header's
+  Sign in to Lab4 button opens the sign-in popup, and Lab4 recordings shows the same form inline. The footer shows
+  why the page's action is blocked (`problems()`) or the last message, then Sign out of Lab4 (once signed in), Quit
+  and the action (`label_action()` / `act()`). Overview's Open data replaces mbo's own file selection window: by
+  default `viewers.command_open` picks the viewer from the path's kind (`catalog.classify_local`), and `OPENERS`
+  can name one instead. `PAGES_BETA` pages stay out of the rail until Settings > Pages (`Settings.pages`) turns
+  them on.
+- `resources.py`: CPU and memory (psutil), each NVIDIA GPU and the GPU memory by pid (`nvidia-smi`, 40 ms, polled
+  every `SECONDS_USE`), mbo's render and compute GPUs (`mbo gpu --json`, about 1 s, read once), and the running
+  programs: `launched.json`, which `viewers.launch` appends to, and mbo's `running_processes.json`. A record counts
+  as running only while its pid has the same start time, so a reused pid is not mistaken for it.
+- `environment.py`: Settings > Environment without imgui. `read` compares the running pml_envs environment with
+  its spec upstream (`pml_envs.environment.status`) and returns an `Environment`: one `Change` per package (`KINDS`),
+  the programs running from `.venv`, the torch build (asked of a python of its own), the last update's outcome
+  from `update.log`, and whether `pyproject.toml` differs from upstream's. `start_update` hands the update to
+  `pml_envs.environment.update_detached`, which waits for the window to exit, syncs and runs `argv_relaunch`.
+  pml_envs is optional: `missing` says why a python has nothing to update.
 - `storage.py`: the `Storage` protocol, `MountedStorage`, `SshStorage`, `Transfer`, and `open_machine`, the storage
   for one of `Settings.machines`.
 - `catalog.py`: `Catalog`, the SQLite index, and `classify_folder`, `classify_file` and `KINDS`, which name a
@@ -19,7 +33,9 @@
 - `rawdata.py`: `mesc_images` reads each `.mesc` unit's time, camera or 2P, objective, size and a thumbnail of its
   middle frame; `nwb_runs` splits a MIES `.nwb` into runs and measures each sweep's resting Vm, input resistance from
   its first negative step, and spikes.
-- `viewers.py`: the command each dataset kind opens with, and the detached launch.
+- `viewers.py`: `VIEWERS`, each viewer's Settings command field and name (a new viewer, e.g. fiji or napari, is a
+  Settings field, an entry here and `KINDS` entries), the command each dataset kind opens with, `resolve` (the
+  running environment's scripts folder, then `PATH`), and the detached launch, recorded in `launched.json`.
 - `lab4.py`: `Recording`, the Lab4 key, its details, a new subject's fields, and the sidecar; `from_sidecar` and
   `from_lab4` fill one back from a sidecar or Lab4 rows.
 - `database.py`: `Credentials`, `Lab4Database` (sign-in, `schema`, `register`, `recordings`, `contents`, `update`,

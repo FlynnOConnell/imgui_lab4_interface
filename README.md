@@ -1,7 +1,7 @@
-# imgui_lab4_interface
+# PML Studio
 
-A desktop app for the PML lab: copy data to BioHPC, attach Lab4 metadata, and register recordings in the Lab4
-database. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
+The PML lab's desktop app (package `imgui_lab4_interface`): open imaging data in mbo, copy data to BioHPC with Lab4
+metadata, register recordings in the Lab4 database, and watch the CPU, memory, GPUs and programs on this computer. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
 [imgui_data_loader](https://github.com/FlynnOConnell/imgui_data_loader).
 
 <p align="center">
@@ -19,7 +19,7 @@ database. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
 git clone https://github.com/FlynnOConnell/imgui_lab4_interface.git
 cd imgui_lab4_interface
 uv sync
-uv run lab4
+uv run studio   # or lab4
 ```
 
 ## Links
@@ -33,13 +33,20 @@ uv run lab4
 
 ## Use
 
-1. **Sign in.** Download your credentials from the Lab4 workspace and save them as `~/.lab4/secrets.json` (or set
-   `LAB4_SECRETS_PATH`). **Work offline** skips Lab4; transfers and sidecars still work.
+1. **Open data** (Overview) replaces mbo's file selection window. **File**, **Folder** or a pasted path opens in the
+   viewer for what it holds, the same one Browse and Results use (table below): masknmf results and ROICaT runs in
+   the masknmf viewer, everything else in the Studio viewer (mbo). The line under a pasted path names the viewer. The
+   menu instead picks the Studio viewer with ROI drawing, metadata only, the `.mesc` trace dashboard, or one viewer
+   for everything. The last five paths are under **Recent**.
+1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
+   Lab4 workspace and save them as `~/.lab4/secrets.json` (or set `LAB4_SECRETS_PATH`). Transfers, Browse, Results
+   and sidecars work without it.
 2. **Settings.** **Save** writes them to `~/.imgui_lab4_interface/settings.json`.
    - *Connection*: a mounted share (e.g. `X:\` showing `/biohpc`) or ssh (an alias or `user@host`, keys set up).
      With no mount root set, a single `/biohpc` mount found on this machine is used; with none, ssh to
      `lab-research`, the lab server alias pml_utilities uses. **Detect** lists mounts.
    - *Destinations*: the folders Transfer offers.
+   - *Pages*: the pages in the rail. Beta pages (Human slices) are incomplete and start off.
    - *Machines*: the computers Results catalogs (this one, lab machines, home computers). Each is reached as
      *this computer*, *mounted here* (a local folder showing one of its folders, e.g. `~/pml-w1` showing
      `/home/fo`), or *ssh* (listed only), with the folders to catalog in its own paths.
@@ -47,6 +54,13 @@ uv run lab4
    - *Processing*: the ssh host jobs are submitted through (a BioHPC login node, `biohpc` by default), GPU
      partition, GPUs, email, and the pipeline folder
      (`~/repos/pml_utilities/hpc/asap7`; see its README).
+   - *Environment*: the packages of the pml_envs environment the window runs from, against the suite on pml_envs
+     `main`: installed, the pin after an update, and whether each is current, has an update, or was installed by
+     hand (another branch, a checkout). It also shows the torch build and whether it sees CUDA, and the other
+     programs running from the environment. **Update and restart** lists the changes, asks, then closes the
+     window, syncs and opens it again; packages the suite does not name stay installed, and builds installed by
+     hand go back to the released ones. The header shows **update** while one is waiting. A window run from a
+     checkout's own `.venv` has no environment to update and says so.
 
    Paths are always BioHPC paths (`/biohpc/data2/...`), as Lab4 stores them, and a machine's own paths for a machine.
 3. **Transfer.**
@@ -78,7 +92,12 @@ uv run lab4
    where the file opens in place) and `<recording>__MSession_N_MUnit_N.tif` exports; runs and results are matched
    to them by the recording and unit names in their paths and inputs. A machine that doesn't answer keeps its last
    scan.
-7. **Human slices.** Track human slices, with demo rows seeded from Shobhana's files in `/biohpc/data4/Shobhana`.
+7. **Processes.** CPU, memory and each NVIDIA GPU's memory, use and temperature, every 2 s, and which GPU mbo's
+   viewer renders with and which suite2p and cellpose compute on (`mbo gpu --json`). **Programs** lists the viewers
+   the Studio opened and mbo's background tasks (suite2p, Save As) with their CPU, memory, GPU memory and progress;
+   each has its log and a stop button (mbo's tasks stop through `mbo processes --kill`). **Other GPU users** lists
+   every other process holding GPU memory.
+8. **Human slices** (beta, off until turned on in Settings > Pages). Track human slices, with demo rows seeded from Shobhana's files in `/biohpc/data4/Shobhana`.
    A slice's `file_match` finds its files: every word must be in the path, a `YYYY-MM-DD` word matches any spelling
    of that date (`7-27-2026`, `260727`, `May21st_2026`), and `-word` excludes. Filter the tables with words,
    `column:value`, or `column=value` for an exact match. Cells edit as in Excel: double-click one, or click it and
@@ -111,6 +130,8 @@ Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
 | `slices.sqlite` | the slice tables: `patients`, `slices`, `assays`, the `files` index, and the `images` and `runs` read from raw data |
 | `cache/` | files copied from BioHPC to open |
 | `logs/` | viewer output |
+| `launched.json` | programs the Studio started, for Processes |
+| `opened.json` | paths opened from Open data |
 | `jobs.json` | submitted processing jobs |
 
 ## Development database

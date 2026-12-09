@@ -23,7 +23,6 @@ def transfer_app(tmp_path, monkeypatch) -> Lab4App:
             destinations=[["/biohpc/data2", "data2"]],
         )
     )
-    app.work_offline()
     app.page = "transfer"
     app.sources = [str(tmp_path / "rec.tif")]
     app.attach = False

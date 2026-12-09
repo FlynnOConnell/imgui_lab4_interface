@@ -358,8 +358,6 @@ class ResultsDriver:
         from imgui_bundle import hello_imgui, imgui
 
         self.frame += 1
-        if not self.app.user:
-            self.app.work_offline()
         self.app.page = "results"
         self.app.picked_result = self.key
         self.app.dialog.render()
