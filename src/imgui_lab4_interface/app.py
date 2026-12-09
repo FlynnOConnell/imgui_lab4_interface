@@ -1,4 +1,4 @@
-"""The `lab4` window: a page rail that opens on Overview; Lab4 sign-in is a popup. Storage calls run on worker threads."""
+"""The PML Studio window (`studio`, also `lab4`): a page rail that opens on Overview; Lab4 sign-in is a popup. Storage calls run on worker threads."""
 
 import copy
 import json
@@ -21,7 +21,7 @@ from imgui_bundle import hello_imgui, imgui, imgui_ctx, immapp, immvision
 from imgui_bundle import icons_fontawesome_6 as fa
 from imgui_bundle import portable_file_dialogs as pfd
 
-from imgui_lab4_interface import __version__, lab4, processing, viewers
+from imgui_lab4_interface import __version__, lab4, processing, resources, viewers
 from imgui_lab4_interface.catalog import KINDS, Catalog, classify_file, scan_machines
 from imgui_lab4_interface.config import (
     BACKENDS,
@@ -96,7 +96,7 @@ THEME = idl.Theme.dark().replace(
     button_face_hover=(CARD_HOVER.x, CARD_HOVER.y, CARD_HOVER.z, 1.0),
 )
 
-TITLE_WINDOW = "Lab4 · BioHPC"
+TITLE_WINDOW = "PML Studio"
 ASSET_SEAHORSE = "images/pml_seahorse.png"
 SIZE_WINDOW = (1040, 720)
 WIDTH_RAIL_EM = 13
@@ -114,6 +114,8 @@ STATES_FAILED = (
 )
 # how often Results checks whether another process, e.g. lab4-scan, changed the catalog
 SECONDS_WATCH = 3.0
+# how often Processes re-reads CPU, memory, GPU and process use while it is shown
+SECONDS_USE = 2.0
 # workers that can run for minutes; they get their own threads, so listings and checks never wait behind them
 NAMES_LONG = (
     "transfer",
@@ -130,7 +132,7 @@ NAMES_REACH = {"local": "This computer", "mounted": "Mounted here", "ssh": "SSH"
 
 # rail pages: key, icon, name, subtitle
 PAGES = (
-    ("home", fa.ICON_FA_HOUSE, "Overview", "pages, programs, links and destinations"),
+    ("home", fa.ICON_FA_HOUSE, "Overview", "open data, pages, programs and links"),
     (
         "transfer",
         fa.ICON_FA_CLOUD_ARROW_UP,
@@ -156,6 +158,12 @@ PAGES = (
         "each recording's units, with the runs and results on every machine",
     ),
     (
+        "processes",
+        fa.ICON_FA_LIST_CHECK,
+        "Processes",
+        "this computer's CPU, memory and GPUs, and the programs using them",
+    ),
+    (
         "slices",
         fa.ICON_FA_TABLE,
         "Human slices",
@@ -166,6 +174,21 @@ PAGES = (
         fa.ICON_FA_GEAR,
         "Settings",
         "connection, destinations, viewers and processing",
+    ),
+)
+# Open data choices: name, the mbo arguments before the path, tooltip
+OPENERS = (
+    ("Image viewer", ["view"], "mbo's viewer with its preview panel"),
+    (
+        "Image viewer, ROI drawing",
+        ["view", "--widget", "manualroi"],
+        "mbo's viewer with the ROIs panel on, to draw and label ROIs",
+    ),
+    ("Metadata", ["view", "--metadata"], "the file's metadata, without images"),
+    (
+        "Trace dashboard",
+        ["dashboard"],
+        ".mesc files: each unit's ROI traces as figures for slides",
     ),
 )
 # overview links: icon, name, url, tooltip
@@ -549,8 +572,21 @@ class Lab4App:
         self.futures: dict[str, Future] = {}
         self.picker = None
         self.store = idl.JsonPreferenceStore(path=str(data_dir() / "recent.json"))
+        # Open data: the OPENERS index, a typed path, the file dialog, and the paths opened before
+        self.opener = 0
+        self.path_open = ""
+        self.picker_data = None
+        self.store_opened = idl.JsonPreferenceStore(
+            path=str(data_dir() / "opened.json")
+        )
+        # Processes: resources.read_use's last result, when it was asked for, and mbo's render and compute GPUs
+        self.use: Optional[dict] = None
+        self.time_use = 0.0
+        self.processes_psutil: dict = {}
+        self.gpu_roles: Optional[dict] = None
+        self.error_gpu_roles = ""
         self.config = idl.FileDialogConfig(
-            title="Lab4",
+            title=TITLE_WINDOW,
             buttons=[],
             theme=THEME,
             header_draw=self.draw_header,
@@ -980,6 +1016,53 @@ class Lab4App:
             self.message, self.failed = f"{local} not found; is {label} mounted?", True
         else:
             self.open_local(local=local, kind=kind)
+
+    def open_data(self, path: str) -> None:
+        """Open path in mbo with the chosen opener, and add it to the paths opened before."""
+        name, args, _ = OPENERS[self.opener]
+        try:
+            log = viewers.launch([self.settings.command_mbo, *args, path])
+        except OSError as e:
+            self.message, self.failed = str(e), True
+            return
+        self.store_opened.record_selection(idl.DialogResult(paths=[path]))
+        self.message, self.failed = (
+            f"opened {Path(path).name}: {name.lower()} (log: {log})",
+            False,
+        )
+
+    def open_data_picker(self, folder: bool) -> None:
+        """A file dialog for Open data; poll opens its result."""
+        if self.picker_data is not None:
+            return
+        start = self.store_opened.default_dir() or str(Path.home())
+        self.picker_data = (
+            pfd.select_folder("Open folder", start)
+            if folder
+            else pfd.open_file("Open file", start, ["All Files", "*"])
+        )
+
+    def refresh_use(self) -> None:
+        """Re-read CPU, memory, GPU and process use, at most every SECONDS_USE; mbo's GPU roles once."""
+        if self.gpu_roles is None and not self.error_gpu_roles:
+            executable = viewers.resolve(self.settings.command_mbo)
+            if executable is None:
+                self.error_gpu_roles = f"{self.settings.command_mbo} not found; set its path in Settings > Viewers"
+            elif "gpu_roles" not in self.futures:
+                self.submit("gpu_roles", resources.read_gpu_roles, executable)
+        if time.time() - self.time_use < SECONDS_USE or "use" in self.futures:
+            return
+        self.time_use = time.time()
+        self.submit("use", resources.read_use, self.processes_psutil)
+
+    def stop_process(self, row: dict) -> None:
+        """Stop a Studio or mbo process on a worker."""
+        self.submit(
+            "stop",
+            resources.stop,
+            row,
+            viewers.resolve(self.settings.command_mbo),
+        )
 
     def open_dataset(self, path: str, kind: str) -> None:
         """Open path in the viewer for its kind."""
@@ -1439,6 +1522,17 @@ class Lab4App:
                     self.settings.backend = "ssh"
                     self.connect()
                 self.detected = True
+            elif name == "use":
+                self.use = None if error is not None else future.result()
+                if error is not None:
+                    self.message, self.failed = f"cannot read use: {error}", True
+            elif name == "gpu_roles":
+                self.gpu_roles = None if error is not None else future.result()
+                self.error_gpu_roles = "" if error is None else str(error)
+            elif name == "stop":
+                self.time_use = 0.0
+                if error is not None:
+                    self.message, self.failed = f"cannot stop: {error}", True
             elif name == "sign_in":
                 if error is None:
                     self.schema = future.result()
@@ -1687,6 +1781,12 @@ class Lab4App:
                         f"wrote {len(self.rows_slices[table])} {table} to {chosen}",
                         False,
                     )
+        if self.picker_data is not None and self.picker_data.ready():
+            chosen = self.picker_data.result()
+            self.picker_data = None
+            chosen = chosen[0] if isinstance(chosen, list) and chosen else chosen
+            if chosen:
+                self.open_data(chosen)
         if self.picker is not None and self.picker.ready():
             chosen = self.picker.result()
             chosen = chosen if isinstance(chosen, list) else [chosen]
@@ -1981,7 +2081,7 @@ class Lab4App:
         imgui.same_line(0, 0.5 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
         imgui.push_font(None, 1.5 * em)
-        imgui.text_colored(ACCENT, "Lab4")
+        imgui.text_colored(ACCENT, "Studio")
         imgui.pop_font()
         imgui.same_line(0, 0.6 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
@@ -2035,7 +2135,7 @@ class Lab4App:
                 f"{lab}\n{self.storage.label}"
                 + (f": {self.status}" if self.status else "")
             )
-        draw_wrapped("Move PML data to BioHPC with Lab4 metadata", DIM)
+        draw_wrapped("Open, move and process PML data", DIM)
 
     def draw_body(self) -> None:
         """The rail and current page, and the sign-in popup. Esc goes back to Overview, once no slice cell is outlined."""
@@ -2218,6 +2318,8 @@ class Lab4App:
             self.draw_lab4()
         elif key == "results":
             self.draw_results()
+        elif key == "processes":
+            self.draw_processes()
         elif key == "slices":
             self.draw_slices()
         else:
@@ -2310,8 +2412,12 @@ class Lab4App:
         pages = [
             page
             for page in PAGES
-            if page[0] in ("transfer", "browse", "recordings", "results", "slices")
+            if page[0]
+            in ("transfer", "browse", "recordings", "results", "processes", "slices")
         ]
+        self.draw_open_data()
+        imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_BARS}  Pages")
         i = draw_cards([(icon, name, hint) for key, icon, name, hint in pages])
         if i is not None:
             self.page = pages[i][0]
@@ -2354,6 +2460,185 @@ class Lab4App:
                 imgui.table_next_column()
                 imgui.text_wrapped(text)
             imgui.end_table()
+
+    def draw_open_data(self) -> None:
+        """The opener, Open file, Open folder, a typed path, and the paths opened before."""
+        em = imgui.get_font_size()
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_FOLDER_OPEN}  Open data")
+        draw_hint(
+            f"opens in {self.settings.command_mbo}, in its own window; set the command in Settings > Viewers"
+        )
+        spacing = imgui.get_style().item_spacing.x
+        width_button = 8 * em
+        imgui.set_next_item_width(
+            imgui.get_content_region_avail().x - 2 * (width_button + spacing)
+        )
+        names = [name for name, _, _ in OPENERS]
+        _, self.opener = imgui.combo("##opener", self.opener, names)
+        if imgui.is_item_hovered():
+            idl.wrapped_tooltip(OPENERS[self.opener][2])
+        idl.push_button_style(THEME, primary=True)
+        imgui.same_line()
+        if imgui.button(f"{fa.ICON_FA_FILE}  File", imgui.ImVec2(width_button, 0)):
+            self.open_data_picker(folder=False)
+        imgui.same_line()
+        if imgui.button(f"{fa.ICON_FA_FOLDER}  Folder", imgui.ImVec2(width_button, 0)):
+            self.open_data_picker(folder=True)
+        idl.pop_button_style()
+        imgui.set_next_item_width(
+            imgui.get_content_region_avail().x - width_button - spacing
+        )
+        entered, self.path_open = imgui.input_text_with_hint(
+            "##path_open",
+            "or paste a path",
+            self.path_open,
+            imgui.InputTextFlags_.enter_returns_true,
+        )
+        imgui.same_line()
+        imgui.begin_disabled(not self.path_open.strip())
+        if (
+            imgui.button("Open##path_open", imgui.ImVec2(width_button, 0)) or entered
+        ) and self.path_open.strip():
+            self.open_data(self.path_open.strip())
+        imgui.end_disabled()
+        opened = [p for p in self.store_opened.recent() if p][:5]
+        if opened:
+            imgui.text_disabled("Recent")
+            for i, path in enumerate(opened):
+                imgui.same_line()
+                if imgui.small_button(f"{Path(path).name or path}##opened_{i}"):
+                    self.open_data(path)
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(path)
+
+    def draw_processes(self) -> None:
+        """CPU and memory, each GPU, then the Studio's and mbo's running programs and other GPU users."""
+        self.refresh_use()
+        em = imgui.get_font_size()
+        if self.use is None:
+            imgui.text_disabled("reading...")
+            return
+        machine = self.use["machine"]
+        width_label = 7 * em
+        width_bar = imgui.get_content_region_avail().x - width_label
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_SERVER}  This computer")
+        imgui.text("CPU")
+        imgui.same_line(width_label)
+        imgui.progress_bar(
+            machine["cpu_pct"] / 100,
+            imgui.ImVec2(width_bar, 0),
+            f"{machine['cpu_pct']:.0f}% of {machine['cores']} cores",
+        )
+        imgui.text("Memory")
+        imgui.same_line(width_label)
+        imgui.progress_bar(
+            machine["memory_used_gb"] / machine["memory_total_gb"],
+            imgui.ImVec2(width_bar, 0),
+            f"{machine['memory_used_gb']:.1f} of {machine['memory_total_gb']:.1f} GB",
+        )
+        imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_BOLT}  GPUs")
+        draw_hint(
+            "renders: the GPU mbo's viewer draws with. computes: the GPU suite2p and cellpose run on."
+        )
+        if not self.use["gpus"]:
+            draw_wrapped("No NVIDIA GPU: nvidia-smi is not installed.", DIM)
+        roles = self.gpu_roles or {}
+        for gpu in self.use["gpus"]:
+            jobs = [
+                role
+                for role, key in (("renders", "render"), ("computes", "compute"))
+                if roles.get(key, {}).get("name") == gpu["name"]
+            ]
+            imgui.text(f"{gpu['index']}  {gpu['name']}")
+            imgui.same_line()
+            imgui.text_disabled(
+                f"{gpu['util_pct']:.0f}% use, {gpu['temp_c']:.0f} °C"
+                + (f", {' and '.join(jobs)}" if jobs else "")
+            )
+            imgui.progress_bar(
+                gpu["used_mb"] / gpu["total_mb"],
+                imgui.ImVec2(-1, 0),
+                f"{gpu['used_mb'] / 1e3:.1f} of {gpu['total_mb'] / 1e3:.1f} GB",
+            )
+        if self.error_gpu_roles:
+            draw_wrapped(f"mbo gpu: {self.error_gpu_roles}", DIM)
+        imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+        imgui.text_colored(ACCENT, f"{fa.ICON_FA_LIST}  Programs")
+        draw_hint(
+            "viewers the Studio opened and mbo's background tasks, e.g. suite2p or Save As"
+        )
+        rows = self.use["processes"]
+        if not rows:
+            draw_wrapped("Nothing the Studio or mbo started is running.", DIM)
+        flags = imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_h
+        if rows and imgui.begin_table("##processes", 7, flags):
+            imgui.table_setup_column("Program", imgui.TableColumnFlags_.width_stretch)
+            for name in ("Running", "CPU", "Memory", "GPU memory", ""):
+                imgui.table_setup_column(name, imgui.TableColumnFlags_.width_fixed)
+            imgui.table_setup_column("Status", imgui.TableColumnFlags_.width_stretch)
+            imgui.table_headers_row()
+            for row in rows:
+                imgui.table_next_row()
+                imgui.table_next_column()
+                imgui.text(f"{row['name']}  {Path(row['what']).name or row['what']}")
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(
+                        f"pid {row['pid']}, from {row['source']}\n{row['what']}"
+                    )
+                imgui.table_next_column()
+                imgui.text(resources.format_age(row["started"]))
+                imgui.table_next_column()
+                imgui.text(f"{row['cpu_pct']:.0f}%")
+                imgui.table_next_column()
+                imgui.text(f"{row['rss_gb']:.1f} GB")
+                imgui.table_next_column()
+                imgui.text(f"{row['gpu_mb'] / 1e3:.1f} GB" if row["gpu_mb"] else "")
+                imgui.table_next_column()
+                if row["log"] and imgui.small_button(
+                    f"{fa.ICON_FA_FILE_LINES}##log_{row['pid']}"
+                ):
+                    self.open_local(local=Path(row["log"]), kind=None)
+                if row["log"] and imgui.is_item_hovered():
+                    idl.wrapped_tooltip(f"open the log\n{row['log']}")
+                imgui.same_line()
+                imgui.begin_disabled("stop" in self.futures)
+                if imgui.small_button(f"{fa.ICON_FA_STOP}##stop_{row['pid']}"):
+                    self.stop_process(row)
+                imgui.end_disabled()
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(f"stop {row['name']} (pid {row['pid']})")
+                imgui.table_next_column()
+                if row["progress"] is not None:
+                    imgui.progress_bar(
+                        row["progress"], imgui.ImVec2(-1, 0), row["status"]
+                    )
+                else:
+                    imgui.text_disabled(row["status"])
+            imgui.end_table()
+        others = self.use["gpu_others"]
+        if others:
+            imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+            imgui.text_colored(ACCENT, f"{fa.ICON_FA_USERS}  Other GPU users")
+            draw_hint("processes on the GPU that the Studio and mbo did not start")
+            if imgui.begin_table("##gpu_others", 3, flags):
+                imgui.table_setup_column(
+                    "Process", imgui.TableColumnFlags_.width_stretch
+                )
+                imgui.table_setup_column("pid", imgui.TableColumnFlags_.width_fixed)
+                imgui.table_setup_column(
+                    "GPU memory", imgui.TableColumnFlags_.width_fixed
+                )
+                imgui.table_headers_row()
+                for other in others:
+                    imgui.table_next_row()
+                    imgui.table_next_column()
+                    imgui.text(other["name"])
+                    imgui.table_next_column()
+                    imgui.text(str(other["pid"]))
+                    imgui.table_next_column()
+                    imgui.text(f"{other['gpu_mb'] / 1e3:.1f} GB")
+                imgui.end_table()
 
     def draw_transfer(self) -> None:
         """The four transfer steps, then progress."""

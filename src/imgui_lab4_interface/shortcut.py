@@ -1,4 +1,4 @@
-"""`lab4-shortcut`: a launcher with the PML seahorse icon that opens the `lab4` window from this environment."""
+"""`lab4-shortcut`: a launcher with the PML seahorse icon that opens PML Studio from this environment."""
 
 import argparse
 import os
@@ -9,13 +9,13 @@ from pathlib import Path
 
 from .config import data_dir
 
-NAME = "Lab4 BioHPC"
-COMMENT = "Move PML data to BioHPC with Lab4 metadata"
+NAME = "PML Studio"
+COMMENT = "Open, move and process PML data"
 # hello_imgui reads the window icon from app_settings/icon.png under the assets folder
 DIR_ASSETS = Path(__file__).resolve().parent / "assets"
 # NOTE: glfw sets the window's Wayland app_id and X11 WM_CLASS to its title, app.TITLE_WINDOW;
 # StartupWMClass must match it for docks to group the window under this launcher
-CLASS_WINDOW = "Lab4 · BioHPC"
+CLASS_WINDOW = "PML Studio"
 
 
 def copy_icon(suffix: str) -> Path:
@@ -26,8 +26,8 @@ def copy_icon(suffix: str) -> Path:
 
 
 def create_linux() -> Path:
-    """Write ``lab4.desktop`` to ``~/.local/share/applications``, where app launchers and menus list it."""
-    exe = Path(sys.executable).parent / "lab4"
+    """Write ``pml-studio.desktop`` to ``~/.local/share/applications``, where app launchers and menus list it."""
+    exe = Path(sys.executable).parent / "studio"
     if not exe.is_file():
         raise RuntimeError(
             f"{exe} does not exist; install imgui_lab4_interface in this environment first"
@@ -35,7 +35,7 @@ def create_linux() -> Path:
     base = os.environ.get("XDG_DATA_HOME")
     folder = (Path(base) if base else Path.home() / ".local" / "share") / "applications"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "lab4.desktop"
+    path = folder / "pml-studio.desktop"
     path.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -53,7 +53,7 @@ def create_linux() -> Path:
 
 
 def create_windows() -> Path:
-    """Put ``Lab4 BioHPC.lnk`` on the Desktop; it runs pythonw, so no console window opens."""
+    """Put ``PML Studio.lnk`` on the Desktop; it runs pythonw, so no console window opens."""
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     if not pythonw.is_file():
         raise RuntimeError(f"{pythonw} does not exist")

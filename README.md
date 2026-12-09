@@ -1,7 +1,7 @@
-# imgui_lab4_interface
+# PML Studio
 
-A desktop app for the PML lab: copy data to BioHPC, attach Lab4 metadata, and register recordings in the Lab4
-database. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
+The PML lab's desktop app (package `imgui_lab4_interface`): open imaging data in mbo, copy data to BioHPC with Lab4
+metadata, register recordings in the Lab4 database, and watch the CPU, memory, GPUs and programs on this computer. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
 [imgui_data_loader](https://github.com/FlynnOConnell/imgui_data_loader).
 
 <p align="center">
@@ -19,7 +19,7 @@ database. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
 git clone https://github.com/FlynnOConnell/imgui_lab4_interface.git
 cd imgui_lab4_interface
 uv sync
-uv run lab4
+uv run studio   # or lab4
 ```
 
 ## Links
@@ -33,6 +33,9 @@ uv run lab4
 
 ## Use
 
+1. **Open data** (Overview) replaces mbo's file selection window: pick how to open it (image viewer, image viewer
+   with ROI drawing, metadata, or the `.mesc` trace dashboard), then **File**, **Folder** or a pasted path. It runs
+   `mbo view <path>` (or `mbo dashboard <path>`) in its own window; the last five paths are under **Recent**.
 1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
    Lab4 workspace and save them as `~/.lab4/secrets.json` (or set `LAB4_SECRETS_PATH`). Transfers, Browse, Results
    and sidecars work without it.
@@ -79,7 +82,12 @@ uv run lab4
    where the file opens in place) and `<recording>__MSession_N_MUnit_N.tif` exports; runs and results are matched
    to them by the recording and unit names in their paths and inputs. A machine that doesn't answer keeps its last
    scan.
-7. **Human slices.** Track human slices, with demo rows seeded from Shobhana's files in `/biohpc/data4/Shobhana`.
+7. **Processes.** CPU, memory and each NVIDIA GPU's memory, use and temperature, every 2 s, and which GPU mbo's
+   viewer renders with and which suite2p and cellpose compute on (`mbo gpu --json`). **Programs** lists the viewers
+   the Studio opened and mbo's background tasks (suite2p, Save As) with their CPU, memory, GPU memory and progress;
+   each has its log and a stop button (mbo's tasks stop through `mbo processes --kill`). **Other GPU users** lists
+   every other process holding GPU memory.
+8. **Human slices.** Track human slices, with demo rows seeded from Shobhana's files in `/biohpc/data4/Shobhana`.
    A slice's `file_match` finds its files: every word must be in the path, a `YYYY-MM-DD` word matches any spelling
    of that date (`7-27-2026`, `260727`, `May21st_2026`), and `-word` excludes. Filter the tables with words,
    `column:value`, or `column=value` for an exact match. Cells edit as in Excel: double-click one, or click it and
@@ -112,6 +120,8 @@ Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
 | `slices.sqlite` | the slice tables: `patients`, `slices`, `assays`, the `files` index, and the `images` and `runs` read from raw data |
 | `cache/` | files copied from BioHPC to open |
 | `logs/` | viewer output |
+| `launched.json` | programs the Studio started, for Processes |
+| `opened.json` | paths opened from Open data |
 | `jobs.json` | submitted processing jobs |
 
 ## Development database

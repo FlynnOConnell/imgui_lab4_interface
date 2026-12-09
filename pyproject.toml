@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "imgui_lab4_interface"
 version = "0.1.0"
-description = "PML desktop window for moving data onto BioHPC storage, attaching Lab4 metadata and registering recordings."
+description = "PML Studio: open imaging data in mbo, move it to BioHPC with Lab4 metadata, and watch the processes using this computer."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -16,12 +16,14 @@ dependencies = [
     "h5py==3.16.0",
     "imgui-data-loader==0.2.0",
     "psycopg[binary]==3.3.6",
+    "psutil==7.2.2",
 ]
 
 [dependency-groups]
 dev = ["pytest==9.1.1"]
 
 [project.scripts]
+studio = "imgui_lab4_interface.app:run"
 lab4 = "imgui_lab4_interface.app:run"
 lab4-scan = "imgui_lab4_interface.catalog:main"
 lab4-shortcut = "imgui_lab4_interface.shortcut:main"

@@ -9,6 +9,7 @@ from typing import Optional
 
 from imgui_lab4_interface.catalog import KINDS
 from imgui_lab4_interface.config import Settings, data_dir
+from imgui_lab4_interface.resources import record_launch
 
 FLAGS_DETACHED = (
     subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -29,9 +30,19 @@ def command(
     return [executable, *args, str(local), *(["--unit", unit] if unit else [])]
 
 
+def resolve(command: str) -> Optional[str]:
+    """
+    command's executable: the running environment's scripts folder first, so mbo and masknmf come from the
+    environment lab4 was installed with, then PATH; None when neither has it.
+    """
+    return shutil.which(command, path=str(Path(sys.executable).parent)) or shutil.which(
+        command
+    )
+
+
 def launch(argv: list[str]) -> Path:
-    """Start argv detached; returns its log file."""
-    executable = shutil.which(argv[0])
+    """Start argv detached and record it for the Processes page; returns its log file."""
+    executable = resolve(argv[0])
     if executable is None:
         raise FileNotFoundError(
             f"{argv[0]} not found; set its path in Settings > Viewers"
@@ -40,7 +51,7 @@ def launch(argv: list[str]) -> Path:
     logs.mkdir(exist_ok=True)
     log = logs / f"{datetime.now():%Y%m%dT%H%M%S}_{Path(argv[0]).stem}.log"
     with log.open("w") as out:
-        subprocess.Popen(
+        process = subprocess.Popen(
             [executable, *argv[1:]],
             stdin=subprocess.DEVNULL,
             stdout=out,
@@ -48,4 +59,5 @@ def launch(argv: list[str]) -> Path:
             creationflags=FLAGS_DETACHED,
             start_new_session=sys.platform != "win32",
         )
+    record_launch(pid=process.pid, argv=[executable, *argv[1:]], log=log)
     return log
