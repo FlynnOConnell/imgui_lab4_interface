@@ -54,6 +54,13 @@ uv run studio   # or lab4
    - *Processing*: the ssh host jobs are submitted through (a BioHPC login node, `biohpc` by default), GPU
      partition, GPUs, email, and the pipeline folder
      (`~/repos/pml_utilities/hpc/asap7`; see its README).
+   - *Environment*: the packages of the pml_envs environment the window runs from, against the suite on pml_envs
+     `main`: installed, the pin after an update, and whether each is current, has an update, or was installed by
+     hand (another branch, a checkout). It also shows the torch build and whether it sees CUDA, and the other
+     programs running from the environment. **Update and restart** lists the changes, asks, then closes the
+     window, syncs and opens it again; packages the suite does not name stay installed, and builds installed by
+     hand go back to the released ones. The header shows **update** while one is waiting. A window run from a
+     checkout's own `.venv` has no environment to update and says so.
 
    Paths are always BioHPC paths (`/biohpc/data2/...`), as Lab4 stores them, and a machine's own paths for a machine.
 3. **Transfer.**

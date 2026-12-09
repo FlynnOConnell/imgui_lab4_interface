@@ -14,6 +14,12 @@
   every `SECONDS_USE`), mbo's render and compute GPUs (`mbo gpu --json`, about 1 s, read once), and the running
   programs: `launched.json`, which `viewers.launch` appends to, and mbo's `running_processes.json`. A record counts
   as running only while its pid has the same start time, so a reused pid is not mistaken for it.
+- `environment.py`: Settings > Environment without imgui. `read` compares the running pml_envs environment with
+  its spec upstream (`pml_envs.environment.status`) and returns an `Environment`: one `Change` per package (`KINDS`),
+  the programs running from `.venv`, the torch build (asked of a python of its own), the last update's outcome
+  from `update.log`, and whether `pyproject.toml` differs from upstream's. `start_update` hands the update to
+  `pml_envs.environment.update_detached`, which waits for the window to exit, syncs and runs `argv_relaunch`.
+  pml_envs is optional: `missing` says why a python has nothing to update.
 - `storage.py`: the `Storage` protocol, `MountedStorage`, `SshStorage`, `Transfer`, and `open_machine`, the storage
   for one of `Settings.machines`.
 - `catalog.py`: `Catalog`, the SQLite index, and `classify_folder`, `classify_file` and `KINDS`, which name a

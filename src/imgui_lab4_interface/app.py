@@ -21,7 +21,14 @@ from imgui_bundle import hello_imgui, imgui, imgui_ctx, immapp, immvision
 from imgui_bundle import icons_fontawesome_6 as fa
 from imgui_bundle import portable_file_dialogs as pfd
 
-from imgui_lab4_interface import __version__, lab4, processing, resources, viewers
+from imgui_lab4_interface import (
+    __version__,
+    environment,
+    lab4,
+    processing,
+    resources,
+    viewers,
+)
 from imgui_lab4_interface.catalog import (
     KINDS,
     Catalog,
@@ -631,6 +638,12 @@ class Lab4App:
         self.processes_psutil: dict = {}
         self.gpu_roles: Optional[dict] = None
         self.error_gpu_roles = ""
+        # Settings > Environment: why this python has nothing to update, else the last comparison with upstream
+        self.environment_missing = environment.missing()
+        self.environment: Optional[environment.Environment] = None
+        self.error_environment = ""
+        # settings tab to switch to next frame (the header's update button)
+        self.tab_settings_request: Optional[str] = None
         self.config = idl.FileDialogConfig(
             title=TITLE_WINDOW,
             buttons=[],
@@ -646,6 +659,26 @@ class Lab4App:
         self.dialog = idl.FileDialog(self.config)
         self.detect_mounts()
         self.connect()
+        self.check_environment()
+
+    def check_environment(self) -> None:
+        """Compare the environment with its spec upstream, on a worker; nothing to do without one."""
+        if not self.environment_missing:
+            self.submit("environment", environment.read)
+
+    def confirm_update(self) -> None:
+        self.confirm = {
+            "title": "Update and restart?",
+            "lines": environment.lines_confirm(self.environment),
+            "button": "Update",
+            "run": self.update_environment,
+            "args": (),
+        }
+
+    def update_environment(self) -> None:
+        """Hand the update to its own process and quit; it opens the window again when it ends."""
+        environment.start_update(self.environment.dir_env)
+        self.quit()
 
     def detect_mounts(self) -> None:
         self.mounts = None
@@ -1584,6 +1617,9 @@ class Lab4App:
                 self.use = None if error is not None else future.result()
                 if error is not None:
                     self.message, self.failed = f"cannot read use: {error}", True
+            elif name == "environment":
+                self.environment = None if error is not None else future.result()
+                self.error_environment = "" if error is None else str(error)
             elif name == "gpu_roles":
                 self.gpu_roles = None if error is not None else future.result()
                 self.error_gpu_roles = "" if error is None else str(error)
@@ -2164,14 +2200,33 @@ class Lab4App:
             imgui.calc_text_size(text_user).x
             + 2 * imgui.get_style().frame_padding.x
         )
+        text_update = f"{fa.ICON_FA_CIRCLE_ARROW_UP}  update"
+        update = self.environment is not None and not self.environment.blocked
+        width_update = (
+            imgui.calc_text_size(text_update).x
+            + 2 * imgui.get_style().frame_padding.x
+            + 2 * spacing
+            if update
+            else 0.0
+        )
         imgui.same_line()
         room = (
             imgui.get_content_region_avail().x
             - imgui.calc_text_size(text).x
             - width_user
+            - width_update
             - 2 * spacing
         )
         imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, room))
+        if update:
+            if imgui.small_button(text_update):
+                self.page, self.tab_settings_request = "settings", "Environment"
+            if imgui.is_item_hovered():
+                count = len(self.environment.pending)
+                idl.wrapped_tooltip(
+                    f"{count} package{'s' if count != 1 else ''} to update; see Settings > Environment"
+                )
+            imgui.same_line(0, 2 * spacing)
         if self.schema is None:
             if imgui.small_button(text_user):
                 self.show_sign_in = True
@@ -3928,15 +3983,134 @@ class Lab4App:
                 ("Viewers", self.draw_viewers),
                 ("Pages", self.draw_pages_settings),
                 ("Processing", self.draw_processing_settings),
+                ("Environment", self.draw_environment),
             )
             for name, draw in tabs:
-                if imgui.begin_tab_item(name)[0]:
+                flags = (
+                    imgui.TabItemFlags_.set_selected
+                    if self.tab_settings_request == name
+                    else 0
+                )
+                if imgui.begin_tab_item(name, None, flags)[0]:
                     imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
                     draw()
                     imgui.end_tab_item()
             imgui.end_tab_bar()
+        self.tab_settings_request = None
         imgui.dummy(imgui.ImVec2(0, 0.6 * imgui.get_font_size()))
         draw_wrapped(f"Save writes all tabs to {data_dir() / 'settings.json'}", DIM)
+
+    def draw_environment(self) -> None:
+        """The packages of the pml_envs environment against upstream, and Update and restart."""
+        em = imgui.get_font_size()
+        if self.environment_missing:
+            draw_wrapped(f"Nothing to update here: {self.environment_missing}.", WARN)
+            draw_wrapped("The installer makes an environment that updates from this tab:", DIM)
+            imgui.text_colored(CODE, environment.INSTALL_HINT)
+            return
+        checking = "environment" in self.futures
+        found = self.environment
+        if found is None:
+            if checking:
+                imgui.text_colored(DIM, "comparing with pml_envs main")
+            else:
+                draw_wrapped(f"cannot read the environment: {self.error_environment}", ERROR)
+                if imgui.button("Check again"):
+                    self.check_environment()
+            return
+        extras = ", ".join(found.extras) or "none"
+        imgui.text_colored(PATH, str(found.dir_env))
+        imgui.same_line()
+        imgui.text_disabled(f"envs/{found.source}, extras: {extras}")
+        last = found.last_update
+        if last is not None:
+            draw_wrapped(
+                f"last update {last.when:%Y-%m-%d %H:%M}: {last.line}"
+                + ("" if last.ok else f"  (log: {last.path})"),
+                DIM if last.ok else ERROR,
+            )
+        torch = found.torch
+        if torch is not None and torch.error:
+            draw_wrapped(f"torch does not import: {torch.error}", ERROR)
+        elif torch is not None:
+            # macOS has no CUDA; anywhere else a torch without it is PyPI's build or a missing driver
+            expected = torch.cuda or sys.platform == "darwin"
+            imgui.text_colored(
+                DIM if expected else WARN,
+                f"torch {torch.version}, CUDA {'available' if torch.cuda else 'not available'}",
+            )
+        if found.pyproject_differs and found.pending:
+            draw_wrapped(
+                "pyproject.toml here differs from upstream's (edited on this machine, or changed upstream). "
+                f"The update replaces it and keeps a copy in {found.dir_env / '.pml-backup'}.",
+                WARN,
+            )
+        imgui.dummy(imgui.ImVec2(0, 0.3 * em))
+        pending = found.pending
+        if found.error_remote:
+            draw_wrapped(found.error_remote, ERROR)
+        elif pending:
+            count = len(pending)
+            imgui.text_colored(
+                ACCENT, f"{count} package{'s' if count != 1 else ''} to update"
+            )
+        else:
+            imgui.text_colored(OK, "up to date with pml_envs main")
+        flags = (
+            imgui.TableFlags_.row_bg
+            | imgui.TableFlags_.borders_inner_h
+            | imgui.TableFlags_.sizing_fixed_fit
+        )
+        if found.changes and imgui.begin_table("##environment", 4, flags):
+            for name in ("package", "installed", "after update", ""):
+                imgui.table_setup_column(name)
+            imgui.table_headers_row()
+            for change in found.changes:
+                moved = change.kind in ("by hand", "update", "new")
+                color = (
+                    WARN if change.kind == "by hand" else ACCENT if moved else DIM
+                )
+                imgui.table_next_row()
+                imgui.table_next_column()
+                imgui.text_colored(TEXT if change.git else DIM, change.name)
+                imgui.table_next_column()
+                imgui.text_colored(DIM, change.installed or "not installed")
+                imgui.table_next_column()
+                imgui.text_colored(color if moved else DIM, change.target)
+                imgui.table_next_column()
+                imgui.text_colored(color, change.kind)
+                if imgui.is_item_hovered():
+                    idl.wrapped_tooltip(environment.KINDS[change.kind])
+            imgui.end_table()
+        if found.programs:
+            imgui.dummy(imgui.ImVec2(0, 0.3 * em))
+            draw_wrapped(
+                "Other programs running from this environment. They keep the code they loaded until restarted"
+                + (
+                    ", and on Windows the update cannot replace files they hold open."
+                    if sys.platform == "win32"
+                    else "."
+                ),
+                WARN,
+            )
+            for program in found.programs:
+                imgui.text_colored(DIM, f"{program.pid}  {program.command}")
+        imgui.dummy(imgui.ImVec2(0, 0.4 * em))
+        blocked = found.blocked
+        imgui.begin_disabled(bool(blocked) or checking)
+        idl.push_button_style(THEME, primary=True)
+        if imgui.button(f"{fa.ICON_FA_CIRCLE_ARROW_UP}  Update and restart"):
+            self.confirm_update()
+        idl.pop_button_style()
+        imgui.end_disabled()
+        imgui.same_line()
+        imgui.begin_disabled(checking)
+        if imgui.button("Check again"):
+            self.check_environment()
+        imgui.end_disabled()
+        if blocked and pending:
+            imgui.same_line()
+            imgui.text_colored(WARN, blocked)
 
     def shows(self, key: str) -> bool:
         """Whether page key is in the rail: always for PAGES_FIXED, else as Settings > Pages says, off for beta pages."""
