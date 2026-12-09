@@ -3,9 +3,10 @@
 ## Modules
 
 - `app.py`: `Lab4App`, the window. An `imgui_data_loader.FileDialog` hosts it through `header_draw`, `body_draw`
-  and `footer_draw`. The body shows the sign-in card until Lab4 accepts the credentials (or the user works
-  offline), then the rail and the current page. The footer shows why the page's action is blocked (`problems()`)
-  or the last message, then Sign out, Quit and the action (`label_action()` / `act()`).
+  and `footer_draw`. The body is the rail and the current page; it opens on Overview without Lab4. The header's
+  Sign in to Lab4 button opens the sign-in popup, and Lab4 recordings shows the same form inline. The footer shows
+  why the page's action is blocked (`problems()`) or the last message, then Sign out of Lab4 (once signed in), Quit
+  and the action (`label_action()` / `act()`).
 - `storage.py`: the `Storage` protocol, `MountedStorage`, `SshStorage`, `Transfer`, and `open_machine`, the storage
   for one of `Settings.machines`.
 - `catalog.py`: `Catalog`, the SQLite index, and `classify_folder`, `classify_file` and `KINDS`, which name a

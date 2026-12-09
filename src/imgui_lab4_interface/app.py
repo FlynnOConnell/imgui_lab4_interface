@@ -1,4 +1,4 @@
-"""The `lab4` window: a sign-in card, then a page rail. Storage calls run on worker threads."""
+"""The `lab4` window: a page rail that opens on Overview; Lab4 sign-in is a popup. Storage calls run on worker threads."""
 
 import copy
 import json
@@ -130,7 +130,7 @@ NAMES_REACH = {"local": "This computer", "mounted": "Mounted here", "ssh": "SSH"
 
 # rail pages: key, icon, name, subtitle
 PAGES = (
-    ("home", fa.ICON_FA_HOUSE, "Overview", "what this does and where data goes"),
+    ("home", fa.ICON_FA_HOUSE, "Overview", "pages, programs, links and destinations"),
     (
         "transfer",
         fa.ICON_FA_CLOUD_ARROW_UP,
@@ -404,9 +404,10 @@ class Lab4App:
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or Settings.load()
         self.storage = open_storage(self.settings)
-        # the Lab4 user, "offline", or "" when signed out
-        self.user = ""
+        # the Lab4 user once signed in, else "offline"
+        self.user = "offline"
         self.error_login = ""
+        self.show_sign_in = False
         self.db: Optional[Lab4Database] = None
         self.schema: Optional[Schema] = None
         self.subject_recordings: list[dict] = []
@@ -562,6 +563,7 @@ class Lab4App:
         )
         self.dialog = idl.FileDialog(self.config)
         self.detect_mounts()
+        self.connect()
 
     def detect_mounts(self) -> None:
         self.mounts = None
@@ -570,8 +572,7 @@ class Lab4App:
     def use_mount(self, mount: Mount) -> None:
         self.settings.backend = "mounted"
         self.settings.mount_root = mount.root
-        if self.user:
-            self.connect()
+        self.connect()
 
     def sign_in(self) -> None:
         """Sign in to Lab4 on a worker thread."""
@@ -583,21 +584,12 @@ class Lab4App:
             return
         self.submit("sign_in", self.db.schema)
 
-    def work_offline(self) -> None:
-        """Skip Lab4. Transfers and sidecars still work; registering does not."""
-        self.db = None
-        self.schema = None
-        self.user = "offline"
-        self.connect()
-
     def sign_out(self) -> None:
-        if self.transfer is not None:
-            self.transfer.cancelled = True
-        self.user = ""
+        """Drop the Lab4 connection. Transfers and sidecars keep working; registering and editing Lab4 do not."""
+        self.user = "offline"
         self.db = None
         self.schema = None
         self.lab4, self.registered, self.picked_lab4 = {}, {}, None
-        self.page = "home"
         self.message = ""
 
     def register_problems(self, path: str) -> list[str]:
@@ -1445,14 +1437,13 @@ class Lab4App:
                 elif unset and not self.mounts and not self.detected:
                     # nothing is mounted here, so reach BioHPC over ssh
                     self.settings.backend = "ssh"
-                    if self.user:
-                        self.connect()
+                    self.connect()
                 self.detected = True
             elif name == "sign_in":
                 if error is None:
                     self.schema = future.result()
                     self.user = self.schema.user
-                    self.connect()
+                    self.show_sign_in = False
                     self.load_lab4()
                 else:
                     self.db = None
@@ -1995,41 +1986,60 @@ class Lab4App:
         imgui.same_line(0, 0.6 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
         imgui.text_disabled(f"v{__version__}")
-        if self.user:
-            if self.status is None:
-                color, state = DIM, "checking"
-            elif (
-                self.settings.backend == "mounted"
-                and not self.settings.mount_root.strip()
-            ):
-                color, state = WARN, "not set up"
-            elif self.status:
-                color, state = ERROR, "unreachable"
-            else:
-                color, state = OK, "connected"
-            text = f"{fa.ICON_FA_USER}  {self.user}    {fa.ICON_FA_CIRCLE}  {self.settings.backend}: {state}"
-            imgui.same_line()
-            room = imgui.get_content_region_avail().x - imgui.calc_text_size(text).x
-            imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, room))
-            imgui.text_colored(color, text)
+        if self.status is None:
+            color, state = DIM, "checking"
+        elif (
+            self.settings.backend == "mounted"
+            and not self.settings.mount_root.strip()
+        ):
+            color, state = WARN, "not set up"
+        elif self.status:
+            color, state = ERROR, "unreachable"
+        else:
+            color, state = OK, "connected"
+        text = f"{fa.ICON_FA_CIRCLE}  {self.settings.backend}: {state}"
+        text_user = f"{fa.ICON_FA_USER}  " + (
+            self.user if self.schema is not None else "Sign in to Lab4"
+        )
+        spacing = imgui.get_style().item_spacing.x
+        width_user = (
+            imgui.calc_text_size(text_user).x
+            + 2 * imgui.get_style().frame_padding.x
+        )
+        imgui.same_line()
+        room = (
+            imgui.get_content_region_avail().x
+            - imgui.calc_text_size(text).x
+            - width_user
+            - 2 * spacing
+        )
+        imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, room))
+        if self.schema is None:
+            if imgui.small_button(text_user):
+                self.show_sign_in = True
             if imgui.is_item_hovered():
-                lab = (
-                    f"Lab4: {self.db.credentials.label()}"
-                    if self.db
-                    else "Lab4: offline"
-                )
                 idl.wrapped_tooltip(
-                    f"{lab}\n{self.storage.label}"
-                    + (f": {self.status}" if self.status else "")
+                    "needed to register recordings and edit their Lab4 details"
                 )
+        else:
+            imgui.text_colored(DIM, text_user)
+        imgui.same_line(0, 2 * spacing)
+        imgui.text_colored(color, text)
+        if imgui.is_item_hovered():
+            lab = (
+                f"Lab4: {self.db.credentials.label()}"
+                if self.db
+                else "Lab4: offline"
+            )
+            idl.wrapped_tooltip(
+                f"{lab}\n{self.storage.label}"
+                + (f": {self.status}" if self.status else "")
+            )
         draw_wrapped("Move PML data to BioHPC with Lab4 metadata", DIM)
 
     def draw_body(self) -> None:
-        """The sign-in card, or the rail and current page. Esc goes back to Overview, once no slice cell is outlined."""
+        """The rail and current page, and the sign-in popup. Esc goes back to Overview, once no slice cell is outlined."""
         self.poll()
-        if not self.user:
-            self.draw_login()
-            return
         outlined = self.page == "slices" and self.cell is not None
         if (
             imgui.is_key_pressed(imgui.Key.escape)
@@ -2094,84 +2104,56 @@ class Lab4App:
                     self.confirm = None
                     imgui.close_current_popup()
             imgui.end_popup()
-
-    def draw_login(self) -> None:
-        """Sign-in card: credentials file, Sign In, Work offline."""
-        em = imgui.get_font_size()
-        imgui.dummy(imgui.ImVec2(0, 3 * em))
-        avail = imgui.get_content_region_avail().x
-        width = min(avail, WIDTH_LOGIN_EM * em)
-        imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + max(0.0, (avail - width) / 2))
-        imgui.push_style_color(imgui.Col_.child_bg, CARD)
-        imgui.push_style_var(imgui.StyleVar_.child_rounding, 8.0)
-        imgui.push_style_var(
-            imgui.StyleVar_.window_padding, imgui.ImVec2(1.2 * em, 1.0 * em)
-        )
-        flags = (
-            imgui.ChildFlags_.borders
-            | imgui.ChildFlags_.auto_resize_y
-            | imgui.ChildFlags_.always_use_window_padding
-        )
-        with imgui_ctx.begin_child(
-            "##login", imgui.ImVec2(width, 0), flags, imgui.WindowFlags_.no_scrollbar
-        ):
-            size = imgui.ImVec2(0.39 * 4 * em, 4 * em)  ## the seahorse png is 155 x 400
-            imgui.set_cursor_pos_x(
-                imgui.get_cursor_pos_x()
-                + (imgui.get_content_region_avail().x - size.x) / 2
-            )
-            hello_imgui.image_from_asset(ASSET_SEAHORSE, size)
-            idl.center_text(f"{fa.ICON_FA_LOCK}  Lab4 · BioHPC sign in", ACCENT)
-            idl.center_text("move data, attach metadata, register recordings", DIM)
-            imgui.dummy(imgui.ImVec2(0, 0.3 * em))
-            imgui.separator()
-            imgui.dummy(imgui.ImVec2(0, 0.3 * em))
-            full = imgui.get_content_region_avail().x
-            path = secrets_path()
-            imgui.text_colored(DIM, f"{fa.ICON_FA_KEY}  Credentials")
-            draw_wrapped(str(path), PATH if path.is_file() else ERROR)
-            if not path.is_file():
-                draw_wrapped(
-                    "Download your credentials from the Lab4 workspace and save them here.",
-                    DIM,
-                )
-            else:
-                try:
-                    credentials = Credentials.load(path)
-                except (OSError, ValueError, KeyError) as e:
-                    draw_wrapped(f"unreadable: {e}", ERROR)
-                else:
-                    local = credentials.host in ("127.0.0.1", "localhost", "::1")
-                    draw_wrapped(
-                        f"signs in as {credentials.label()}"
-                        + ("" if local else "  (remote server)"),
-                        DIM if local else WARN,
-                    )
-            if self.error_login:
-                draw_wrapped(
-                    f"{fa.ICON_FA_CIRCLE_EXCLAMATION}  {self.error_login}", ERROR
-                )
-            imgui.dummy(imgui.ImVec2(0, 0.4 * em))
-            signing_in = "sign_in" in self.futures
-            imgui.begin_disabled(signing_in or not path.is_file())
-            idl.push_button_style(THEME, primary=True)
-            if imgui.button(
-                "Signing in..." if signing_in else "Sign In",
-                imgui.ImVec2(full, 1.9 * em),
+        if self.show_sign_in and not imgui.is_popup_open("###sign_in"):
+            imgui.open_popup("###sign_in")
+        if imgui.begin_popup_modal(
+            "Sign in to Lab4###sign_in", None, imgui.WindowFlags_.always_auto_resize
+        )[0]:
+            self.draw_sign_in()
+            if imgui.button("Cancel", imgui.ImVec2(WIDTH_LOGIN_EM * em, 0)) or (
+                imgui.is_key_pressed(imgui.Key.escape)
             ):
-                self.sign_in()
-            idl.pop_button_style()
-            imgui.end_disabled()
-            imgui.begin_disabled(signing_in)
-            if imgui.button("Work offline", imgui.ImVec2(full, 1.7 * em)):
-                self.work_offline()
-            imgui.end_disabled()
-            if imgui.is_item_hovered():
-                idl.wrapped_tooltip(
-                    "transfers and sidecars work without Lab4; registering does not"
+                self.show_sign_in = False
+            if not self.show_sign_in:
+                imgui.close_current_popup()
+            imgui.end_popup()
+
+    def draw_sign_in(self) -> None:
+        """The credentials file, who it signs in as, and Sign In."""
+        em = imgui.get_font_size()
+        width = WIDTH_LOGIN_EM * em
+        path = secrets_path()
+        imgui.text_colored(DIM, f"{fa.ICON_FA_KEY}  Credentials")
+        draw_wrapped(str(path), PATH if path.is_file() else ERROR)
+        if not path.is_file():
+            draw_wrapped(
+                "Download your credentials from the Lab4 workspace and save them here.",
+                DIM,
+            )
+        else:
+            try:
+                credentials = Credentials.load(path)
+            except (OSError, ValueError, KeyError) as e:
+                draw_wrapped(f"unreadable: {e}", ERROR)
+            else:
+                local = credentials.host in ("127.0.0.1", "localhost", "::1")
+                draw_wrapped(
+                    f"signs in as {credentials.label()}"
+                    + ("" if local else "  (remote server)"),
+                    DIM if local else WARN,
                 )
-        imgui.pop_style_var(2)
-        imgui.pop_style_color()
+        if self.error_login:
+            draw_wrapped(f"{fa.ICON_FA_CIRCLE_EXCLAMATION}  {self.error_login}", ERROR)
+        imgui.dummy(imgui.ImVec2(width, 0.4 * em))
+        signing_in = "sign_in" in self.futures
+        imgui.begin_disabled(signing_in or not path.is_file())
+        idl.push_button_style(THEME, primary=True)
+        if imgui.button(
+            "Signing in..." if signing_in else "Sign In", imgui.ImVec2(width, 1.9 * em)
+        ):
+            self.sign_in()
+        idl.pop_button_style()
+        imgui.end_disabled()
 
     def draw_rail(self) -> None:
         """Page buttons, then recent sources; clicking one adds it to Transfer."""
@@ -2334,13 +2316,6 @@ class Lab4App:
         if i is not None:
             self.page = pages[i][0]
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
-        draw_wrapped(
-            "Transfer copies data to BioHPC with a metadata sidecar beside it. Browse storage opens datasets, adds "
-            "sidecars to data already there, and registers .h5 files in Lab4. Results lists each recording's units "
-            "with the pipeline runs and figures found on your machines. Human slices tracks each slice from patient "
-            "to assay (demo data).",
-            DIM,
-        )
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         imgui.text_colored(ACCENT, f"{fa.ICON_FA_LINK}  Links")
         draw_hint("opens in your browser")
@@ -3047,10 +3022,9 @@ class Lab4App:
         """Refresh and filter, a row per Lab4 recording, then the picked one's details to edit."""
         em = imgui.get_font_size()
         if self.schema is None:
-            draw_wrapped(
-                "Offline: sign in to Lab4 to see its recordings and edit their details.",
-                DIM,
-            )
+            draw_wrapped("Sign in to Lab4 to list its recordings and edit them.", DIM)
+            imgui.dummy(imgui.ImVec2(0, 0.4 * em))
+            self.draw_sign_in()
             return
         loading = "lab4_rows" in self.futures
         imgui.begin_disabled(loading)
@@ -4547,14 +4521,14 @@ class Lab4App:
         em = imgui.get_font_size()
         imgui.separator()
         imgui.spacing()
-        problems = self.problems() if self.user else []
-        label = self.label_action() if self.user else None
+        problems = self.problems()
+        label = self.label_action()
         spacing = imgui.get_style().item_spacing.x
         padding = 2 * imgui.get_style().frame_padding.x + 1.5 * em
-        text_out = f"{fa.ICON_FA_POWER_OFF}  Sign out"
+        text_out = f"{fa.ICON_FA_POWER_OFF}  Sign out of Lab4"
         widths = [
             imgui.calc_text_size(t).x + padding
-            for t in [text_out if self.user else None, "Quit", label]
+            for t in [text_out if self.schema is not None else None, "Quit", label]
             if t
         ]
         height = 1.7 * em
@@ -4568,9 +4542,7 @@ class Lab4App:
         )
         imgui.table_next_row()
         imgui.table_next_column()
-        if not self.user:
-            idl.text_wrapped_colored(DIM, "sign in to continue")
-        elif problems and label is not None:
+        if problems and label is not None:
             for problem in problems[:3]:
                 idl.text_wrapped_colored(WARN, f"{fa.ICON_FA_CIRCLE_INFO}  {problem}")
         elif self.message and self.failed:
@@ -4586,11 +4558,13 @@ class Lab4App:
             )
         imgui.table_next_column()
         idl.push_button_style(dialog.theme, primary=False)
-        if self.user:
+        if self.schema is not None:
             if imgui.button(text_out, imgui.ImVec2(widths[0], height)):
                 self.sign_out()
             imgui.same_line()
-        if imgui.button("Quit", imgui.ImVec2(widths[1 if self.user else 0], height)):
+        if imgui.button(
+            "Quit", imgui.ImVec2(widths[1 if self.schema is not None else 0], height)
+        ):
             dialog.cancel()
         idl.pop_button_style()
         if label is not None:

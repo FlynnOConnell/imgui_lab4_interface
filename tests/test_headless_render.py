@@ -26,7 +26,7 @@ def enable_textures() -> None:
 
 
 class Driver:
-    """Draws the signed-out card, then signs in and visits every page."""
+    """Visits every page without signing in to Lab4."""
 
     def __init__(self, app: Lab4App):
         self.app = app
@@ -36,8 +36,6 @@ class Driver:
     def __call__(self) -> None:
         self.frame += 1
         page = self.frame // FRAMES_PER_PAGE - 1
-        if page == 0 and not self.app.user:
-            self.app.work_offline()
         if 0 <= page < len(PAGES):
             self.app.page = PAGES[page][0]
             if self.app.page not in self.pages_seen:
@@ -233,7 +231,7 @@ def test_sign_in_without_credentials_stays_signed_out(tmp_path, monkeypatch):
     app = Lab4App(Settings())
     app.sign_in()
     assert (
-        app.user == ""
+        app.user == "offline"
         and "cannot read" in app.error_login
         and "sign_in" not in app.futures
     )

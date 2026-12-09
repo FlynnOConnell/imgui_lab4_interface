@@ -96,7 +96,6 @@ def browse_clicks(tmp: Path) -> dict:
             destinations=[["/biohpc", "root"]],
         )
     )
-    app.work_offline()
     app.page = "browse"
 
     def steps(ctx, seen):
@@ -126,7 +125,6 @@ def slice_clicks(tmp: Path) -> dict:
     app = app_module.Lab4App(
         Settings(mount_root=str(tmp / "mount"), mount_base="/biohpc")
     )
-    app.work_offline()
     app.page = "slices"
     row = next(r for r in app.rows_slices["slices"] if r["slice_id"] == "HS260727.B")
     name = "HSLice_B_7-27-2026.mesc"
@@ -162,7 +160,6 @@ def slice_cells(tmp: Path) -> dict:
     app = app_module.Lab4App(
         Settings(mount_root=str(tmp / "mount"), mount_base="/biohpc")
     )
-    app.work_offline()
     app.page = "slices"
     row = next(r for r in app.rows_slices["slices"] if r["slice_id"] == "HS260727.B")
     names = [name for name, _, _ in app_module.COLUMNS["slices"]]
@@ -249,7 +246,6 @@ def slice_toolbar(tmp: Path, width: int) -> dict:
     app = app_module.Lab4App(
         Settings(mount_root=str(tmp / "mount"), mount_base="/biohpc")
     )
-    app.work_offline()
     app.page = "slices"
 
     def steps(ctx, seen):

@@ -33,8 +33,9 @@ uv run lab4
 
 ## Use
 
-1. **Sign in.** Download your credentials from the Lab4 workspace and save them as `~/.lab4/secrets.json` (or set
-   `LAB4_SECRETS_PATH`). **Work offline** skips Lab4; transfers and sidecars still work.
+1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
+   Lab4 workspace and save them as `~/.lab4/secrets.json` (or set `LAB4_SECRETS_PATH`). Transfers, Browse, Results
+   and sidecars work without it.
 2. **Settings.** **Save** writes them to `~/.imgui_lab4_interface/settings.json`.
    - *Connection*: a mounted share (e.g. `X:\` showing `/biohpc`) or ssh (an alias or `user@host`, keys set up).
      With no mount root set, a single `/biohpc` mount found on this machine is used; with none, ssh to
