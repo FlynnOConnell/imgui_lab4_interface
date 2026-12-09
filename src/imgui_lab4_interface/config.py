@@ -61,6 +61,7 @@ class Settings:
             REACHES; host, the ssh alias or user@host; mount_root, the local folder showing the machine's
             mount_base; roots, the machine's folders to catalog, in its own paths (~ is this computer's home
             for a local machine)
+        pages (dict): page key -> shown, from Settings > Pages; a page missing from it is shown unless it is beta
     """
 
     backend: str = "mounted"
@@ -80,6 +81,7 @@ class Settings:
     dir_asap7: str = "~/repos/pml_utilities/hpc/asap7"
     cluster_root: str = "/project/OBI/OBI_faculty/Losonczy_lab/shared"
     machines: list = dataclasses.field(default_factory=lambda: [this_computer()])
+    pages: dict = dataclasses.field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "Settings":

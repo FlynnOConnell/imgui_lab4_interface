@@ -159,6 +159,20 @@ def classify_file(name: str) -> Optional[str]:
     return None
 
 
+def classify_local(path: Path) -> Optional[str]:
+    """The kind of a local file or folder, as a scan names it; None for a kind KINDS does not list."""
+    if not path.is_dir():
+        return classify_file(path.name)
+    files, subkinds = set(), set()
+    for child in path.iterdir():
+        if child.is_dir():
+            names = {f.name for f in child.iterdir() if f.is_file()}
+            subkinds.add(classify_folder(child.name, names, set())[0])
+        else:
+            files.add(child.name)
+    return classify_folder(path.name, files, subkinds)[0]
+
+
 def ancestors(path: str) -> Iterator[str]:
     """The folders above path, nearest first."""
     while path not in ("/", ""):

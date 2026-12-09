@@ -22,7 +22,13 @@ from imgui_bundle import icons_fontawesome_6 as fa
 from imgui_bundle import portable_file_dialogs as pfd
 
 from imgui_lab4_interface import __version__, lab4, processing, resources, viewers
-from imgui_lab4_interface.catalog import KINDS, Catalog, classify_file, scan_machines
+from imgui_lab4_interface.catalog import (
+    KINDS,
+    Catalog,
+    classify_file,
+    classify_local,
+    scan_machines,
+)
 from imgui_lab4_interface.config import (
     BACKENDS,
     REACHES,
@@ -132,7 +138,7 @@ NAMES_REACH = {"local": "This computer", "mounted": "Mounted here", "ssh": "SSH"
 
 # rail pages: key, icon, name, subtitle
 PAGES = (
-    ("home", fa.ICON_FA_HOUSE, "Overview", "open data, pages, programs and links"),
+    ("home", fa.ICON_FA_HOUSE, "Overview", "open data, programs and links"),
     (
         "transfer",
         fa.ICON_FA_CLOUD_ARROW_UP,
@@ -176,19 +182,38 @@ PAGES = (
         "connection, destinations, viewers and processing",
     ),
 )
-# Open data choices: name, the mbo arguments before the path, tooltip
+# pages always in the rail, and pages that are off until turned on in Settings > Pages
+PAGES_FIXED = ("home", "settings")
+PAGES_BETA = ("slices",)
+# Open data choices: name, the viewer (None: the one for the path's kind, from viewers.viewer_for), its arguments
+# before the path, tooltip
 OPENERS = (
-    ("Image viewer", ["view"], "mbo's viewer with its preview panel"),
     (
-        "Image viewer, ROI drawing",
-        ["view", "--widget", "manualroi"],
-        "mbo's viewer with the ROIs panel on, to draw and label ROIs",
+        "Matching viewer",
+        None,
+        [],
+        "the viewer for what the path holds: the masknmf viewer for masknmf results and ROICaT runs, the Studio "
+        "viewer for the rest",
     ),
-    ("Metadata", ["view", "--metadata"], "the file's metadata, without images"),
+    ("Studio viewer", "mbo", [], "imaging data, and suite2p and vnoiser results"),
+    (
+        "Studio viewer, ROI drawing",
+        "mbo",
+        ["view", "--widget", "manualroi"],
+        "the Studio viewer with the ROIs panel on, to draw and label ROIs",
+    ),
+    ("Metadata", "mbo", ["view", "--metadata"], "the file's metadata, without images"),
     (
         "Trace dashboard",
+        "mbo",
         ["dashboard"],
         ".mesc files: each unit's ROI traces as figures for slides",
+    ),
+    (
+        "masknmf viewer",
+        "masknmf",
+        ["view"],
+        "masknmf demixing and classification results, and ROICaT tracking",
     ),
 )
 # overview links: icon, name, url, tooltip
@@ -421,6 +446,25 @@ def scroll_to_cell(column: int) -> None:
     imgui.internal.scroll_to_rect(imgui.internal.get_current_window(), rect, flags)
 
 
+def open_data(
+    settings: Settings, path: Path, viewer: Optional[str], args: list[str]
+) -> tuple[Path, str, Path]:
+    """Launch path in viewer with args, or in the viewer for its kind when viewer is None; returns path, the viewer and its log."""
+    path = path.expanduser()
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found")
+    used, argv = viewers.command_open(settings, path, viewer, args)
+    return path, used, viewers.launch(argv)
+
+
+def kind_of(path: str) -> tuple[str, bool, Optional[str]]:
+    """path, whether it exists, and its kind (catalog.classify_local) for Open data's line under the path."""
+    local = Path(path).expanduser()
+    if not local.exists():
+        return path, False, None
+    return path, True, classify_local(local)
+
+
 class Lab4App:
     """The window's state. Settings are read from the data folder when not given."""
 
@@ -576,6 +620,8 @@ class Lab4App:
         self.opener = 0
         self.path_open = ""
         self.picker_data = None
+        # the typed path's kind once checked: (path, exists, kind)
+        self.kind_open: Optional[tuple[str, bool, Optional[str]]] = None
         self.store_opened = idl.JsonPreferenceStore(
             path=str(data_dir() / "opened.json")
         )
@@ -1018,18 +1064,16 @@ class Lab4App:
             self.open_local(local=local, kind=kind)
 
     def open_data(self, path: str) -> None:
-        """Open path in mbo with the chosen opener, and add it to the paths opened before."""
-        name, args, _ = OPENERS[self.opener]
-        try:
-            log = viewers.launch([self.settings.command_mbo, *args, path])
-        except OSError as e:
-            self.message, self.failed = str(e), True
-            return
-        self.store_opened.record_selection(idl.DialogResult(paths=[path]))
-        self.message, self.failed = (
-            f"opened {Path(path).name}: {name.lower()} (log: {log})",
-            False,
-        )
+        """Open path with the chosen opener on a worker; poll reports it and adds path to the paths opened before."""
+        _, viewer, args, _ = OPENERS[self.opener]
+        self.submit("open_data", open_data, self.settings, Path(path), viewer, args)
+
+    def check_open(self) -> None:
+        """Find the typed path's kind on a worker each time the path changes, for the line under it."""
+        path = self.path_open.strip()
+        checked = self.kind_open is not None and self.kind_open[0] == path
+        if path and not checked and "kind_open" not in self.futures:
+            self.submit("kind_open", kind_of, path)
 
     def open_data_picker(self, folder: bool) -> None:
         """A file dialog for Open data; poll opens its result."""
@@ -1522,6 +1566,20 @@ class Lab4App:
                     self.settings.backend = "ssh"
                     self.connect()
                 self.detected = True
+            elif name == "open_data":
+                if error is not None:
+                    self.message, self.failed = str(error), True
+                else:
+                    path, viewer, log = future.result()
+                    self.store_opened.record_selection(
+                        idl.DialogResult(paths=[str(path)])
+                    )
+                    self.message, self.failed = (
+                        f"opened {path.name} in the {viewers.VIEWERS[viewer][1]} (log: {log})",
+                        False,
+                    )
+            elif name == "kind_open":
+                self.kind_open = None if error is not None else future.result()
             elif name == "use":
                 self.use = None if error is not None else future.result()
                 if error is not None:
@@ -2262,6 +2320,8 @@ class Lab4App:
         imgui.push_style_var(imgui.StyleVar_.button_text_align, imgui.ImVec2(0.0, 0.5))
         imgui.push_style_var(imgui.StyleVar_.frame_rounding, 5.0)
         for key, icon, name, hint in PAGES:
+            if not self.shows(key):
+                continue
             lit = key == self.page
             imgui.push_style_color(imgui.Col_.button, LIT if lit else CLEAR)
             imgui.push_style_color(
@@ -2269,8 +2329,9 @@ class Lab4App:
             )
             imgui.push_style_color(imgui.Col_.button_active, LIT)
             imgui.push_style_color(imgui.Col_.text, ACCENT if lit else TEXT)
+            beta = " (beta)" if key in PAGES_BETA else ""
             if imgui.button(
-                f"{icon}   {name}##rail_{key}", imgui.ImVec2(width, 2.2 * em)
+                f"{icon}   {name}{beta}##rail_{key}", imgui.ImVec2(width, 2.2 * em)
             ):
                 self.page = key
             imgui.pop_style_color(4)
@@ -2407,20 +2468,9 @@ class Lab4App:
         )
 
     def draw_home(self) -> None:
-        """Page cards, links, destinations and the files a transfer writes."""
+        """Open data, programs, links, destinations and the files a transfer writes."""
         em = imgui.get_font_size()
-        pages = [
-            page
-            for page in PAGES
-            if page[0]
-            in ("transfer", "browse", "recordings", "results", "processes", "slices")
-        ]
         self.draw_open_data()
-        imgui.dummy(imgui.ImVec2(0, 0.6 * em))
-        imgui.text_colored(ACCENT, f"{fa.ICON_FA_BARS}  Pages")
-        i = draw_cards([(icon, name, hint) for key, icon, name, hint in pages])
-        if i is not None:
-            self.page = pages[i][0]
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         imgui.text_colored(ACCENT, f"{fa.ICON_FA_LINK}  Links")
@@ -2462,21 +2512,22 @@ class Lab4App:
             imgui.end_table()
 
     def draw_open_data(self) -> None:
-        """The opener, Open file, Open folder, a typed path, and the paths opened before."""
+        """The opener, File and Folder, a typed path with the viewer it opens in, and the paths opened before."""
+        self.check_open()
         em = imgui.get_font_size()
         imgui.text_colored(ACCENT, f"{fa.ICON_FA_FOLDER_OPEN}  Open data")
         draw_hint(
-            f"opens in {self.settings.command_mbo}, in its own window; set the command in Settings > Viewers"
+            "opens in its own window; set each viewer's command in Settings > Viewers"
         )
         spacing = imgui.get_style().item_spacing.x
         width_button = 8 * em
         imgui.set_next_item_width(
             imgui.get_content_region_avail().x - 2 * (width_button + spacing)
         )
-        names = [name for name, _, _ in OPENERS]
+        names = [name for name, _, _, _ in OPENERS]
         _, self.opener = imgui.combo("##opener", self.opener, names)
         if imgui.is_item_hovered():
-            idl.wrapped_tooltip(OPENERS[self.opener][2])
+            idl.wrapped_tooltip(OPENERS[self.opener][3])
         idl.push_button_style(THEME, primary=True)
         imgui.same_line()
         if imgui.button(f"{fa.ICON_FA_FILE}  File", imgui.ImVec2(width_button, 0)):
@@ -2494,22 +2545,33 @@ class Lab4App:
             self.path_open,
             imgui.InputTextFlags_.enter_returns_true,
         )
+        path = self.path_open.strip()
+        found = self.kind_open if self.kind_open and self.kind_open[0] == path else None
         imgui.same_line()
-        imgui.begin_disabled(not self.path_open.strip())
-        if (
-            imgui.button("Open##path_open", imgui.ImVec2(width_button, 0)) or entered
-        ) and self.path_open.strip():
-            self.open_data(self.path_open.strip())
+        imgui.begin_disabled(not path or (found is not None and not found[1]))
+        if imgui.button("Open##path_open", imgui.ImVec2(width_button, 0)) or (
+            entered and path
+        ):
+            self.open_data(path)
         imgui.end_disabled()
+        if found is not None and not found[1]:
+            draw_wrapped("not found", ERROR)
+        elif found is not None:
+            _, viewer, _, _ = OPENERS[self.opener]
+            kind = found[2]
+            opens = viewers.VIEWERS[viewer or viewers.viewer_for(kind)][1]
+            draw_wrapped(
+                f"Opens in the {opens}" + (f" ({KINDS[kind][2]})" if kind else ""), DIM
+            )
         opened = [p for p in self.store_opened.recent() if p][:5]
         if opened:
             imgui.text_disabled("Recent")
-            for i, path in enumerate(opened):
+            for i, recent in enumerate(opened):
                 imgui.same_line()
-                if imgui.small_button(f"{Path(path).name or path}##opened_{i}"):
-                    self.open_data(path)
+                if imgui.small_button(f"{Path(recent).name or recent}##opened_{i}"):
+                    self.open_data(recent)
                 if imgui.is_item_hovered():
-                    idl.wrapped_tooltip(path)
+                    idl.wrapped_tooltip(recent)
 
     def draw_processes(self) -> None:
         """CPU and memory, each GPU, then the Studio's and mbo's running programs and other GPU users."""
@@ -3864,6 +3926,7 @@ class Lab4App:
                 ("Destinations", self.draw_destinations),
                 ("Machines", self.draw_machines),
                 ("Viewers", self.draw_viewers),
+                ("Pages", self.draw_pages_settings),
                 ("Processing", self.draw_processing_settings),
             )
             for name, draw in tabs:
@@ -3874,6 +3937,28 @@ class Lab4App:
             imgui.end_tab_bar()
         imgui.dummy(imgui.ImVec2(0, 0.6 * imgui.get_font_size()))
         draw_wrapped(f"Save writes all tabs to {data_dir() / 'settings.json'}", DIM)
+
+    def shows(self, key: str) -> bool:
+        """Whether page key is in the rail: always for PAGES_FIXED, else as Settings > Pages says, off for beta pages."""
+        return key in PAGES_FIXED or self.settings.pages.get(key, key not in PAGES_BETA)
+
+    def draw_pages_settings(self) -> None:
+        """A checkbox per page that can leave the rail."""
+        draw_wrapped("Pages to show in the rail. Beta pages are incomplete and start off.", DIM)
+        imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
+        for key, icon, name, hint in PAGES:
+            if key in PAGES_FIXED:
+                continue
+            changed, shown = imgui.checkbox(
+                f"{icon}  {name}##page_{key}", self.shows(key)
+            )
+            if changed:
+                self.settings.pages[key] = shown
+            imgui.same_line()
+            if key in PAGES_BETA:
+                imgui.text_colored(WARN, "beta")
+                imgui.same_line()
+            imgui.text_disabled(hint)
 
     def draw_slices(self) -> None:
         """The slices, patients and assays tables, then details and files for the picked row."""

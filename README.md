@@ -33,9 +33,11 @@ uv run studio   # or lab4
 
 ## Use
 
-1. **Open data** (Overview) replaces mbo's file selection window: pick how to open it (image viewer, image viewer
-   with ROI drawing, metadata, or the `.mesc` trace dashboard), then **File**, **Folder** or a pasted path. It runs
-   `mbo view <path>` (or `mbo dashboard <path>`) in its own window; the last five paths are under **Recent**.
+1. **Open data** (Overview) replaces mbo's file selection window. **File**, **Folder** or a pasted path opens in the
+   viewer for what it holds, the same one Browse and Results use (table below): masknmf results and ROICaT runs in
+   the masknmf viewer, everything else in the Studio viewer (mbo). The line under a pasted path names the viewer. The
+   menu instead picks the Studio viewer with ROI drawing, metadata only, the `.mesc` trace dashboard, or one viewer
+   for everything. The last five paths are under **Recent**.
 1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
    Lab4 workspace and save them as `~/.lab4/secrets.json` (or set `LAB4_SECRETS_PATH`). Transfers, Browse, Results
    and sidecars work without it.
@@ -44,6 +46,7 @@ uv run studio   # or lab4
      With no mount root set, a single `/biohpc` mount found on this machine is used; with none, ssh to
      `lab-research`, the lab server alias pml_utilities uses. **Detect** lists mounts.
    - *Destinations*: the folders Transfer offers.
+   - *Pages*: the pages in the rail. Beta pages (Human slices) are incomplete and start off.
    - *Machines*: the computers Results catalogs (this one, lab machines, home computers). Each is reached as
      *this computer*, *mounted here* (a local folder showing one of its folders, e.g. `~/pml-w1` showing
      `/home/fo`), or *ssh* (listed only), with the folders to catalog in its own paths.
@@ -87,7 +90,7 @@ uv run studio   # or lab4
    the Studio opened and mbo's background tasks (suite2p, Save As) with their CPU, memory, GPU memory and progress;
    each has its log and a stop button (mbo's tasks stop through `mbo processes --kill`). **Other GPU users** lists
    every other process holding GPU memory.
-8. **Human slices.** Track human slices, with demo rows seeded from Shobhana's files in `/biohpc/data4/Shobhana`.
+8. **Human slices** (beta, off until turned on in Settings > Pages). Track human slices, with demo rows seeded from Shobhana's files in `/biohpc/data4/Shobhana`.
    A slice's `file_match` finds its files: every word must be in the path, a `YYYY-MM-DD` word matches any spelling
    of that date (`7-27-2026`, `260727`, `May21st_2026`), and `-word` excludes. Filter the tables with words,
    `column:value`, or `column=value` for an exact match. Cells edit as in Excel: double-click one, or click it and
