@@ -38,6 +38,7 @@ from imgui_lab4_interface.database import (
     secrets_path,
 )
 from imgui_lab4_interface.processing import Asap7Params, Job, MescUnit
+from imgui_lab4_interface.shortcut import DIR_ASSETS
 from imgui_lab4_interface.slices import (
     ADMIN,
     COLUMNS,
@@ -96,6 +97,7 @@ THEME = idl.Theme.dark().replace(
 )
 
 TITLE_WINDOW = "Lab4 · BioHPC"
+ASSET_SEAHORSE = "images/pml_seahorse.png"
 SIZE_WINDOW = (1040, 720)
 WIDTH_RAIL_EM = 13
 WIDTH_CAPTION_EM = 9
@@ -1984,8 +1986,11 @@ class Lab4App:
         """Name, version, user and storage status."""
         em = imgui.get_font_size()
         imgui.dummy(imgui.ImVec2(0, 0.2 * em))
+        hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
+        imgui.same_line(0, 0.5 * em)
+        imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
         imgui.push_font(None, 1.5 * em)
-        imgui.text_colored(ACCENT, f"{fa.ICON_FA_FLASK}  Lab4")
+        imgui.text_colored(ACCENT, "Lab4")
         imgui.pop_font()
         imgui.same_line(0, 0.6 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
@@ -2110,6 +2115,12 @@ class Lab4App:
         with imgui_ctx.begin_child(
             "##login", imgui.ImVec2(width, 0), flags, imgui.WindowFlags_.no_scrollbar
         ):
+            size = imgui.ImVec2(0.39 * 4 * em, 4 * em)  ## the seahorse png is 155 x 400
+            imgui.set_cursor_pos_x(
+                imgui.get_cursor_pos_x()
+                + (imgui.get_content_region_avail().x - size.x) / 2
+            )
+            hello_imgui.image_from_asset(ASSET_SEAHORSE, size)
             idl.center_text(f"{fa.ICON_FA_LOCK}  Lab4 · BioHPC sign in", ACCENT)
             idl.center_text("move data, attach metadata, register recordings", DIM)
             imgui.dummy(imgui.ImVec2(0, 0.3 * em))
@@ -4597,6 +4608,7 @@ class Lab4App:
 
 def run() -> None:
     """Open the window and block until it is closed."""
+    hello_imgui.add_assets_search_path(str(DIR_ASSETS))
     idl.ensure_assets()
     immvision.use_rgb_color_order()
     app = Lab4App()
