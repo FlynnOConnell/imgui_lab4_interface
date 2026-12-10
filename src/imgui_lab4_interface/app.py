@@ -5223,7 +5223,11 @@ class Lab4App:
         elif self.message and self.failed:
             if imgui.small_button(f"{fa.ICON_FA_COPY}##copy_message"):
                 launch = self.launched
-                failed_launch = launch is not None and launch["reported"]
+                failed_launch = (
+                    launch is not None
+                    and launch["reported"]
+                    and self.message.startswith(launch["report"].splitlines()[0])
+                )
                 imgui.set_clipboard_text(
                     launch["report"] if failed_launch else self.message
                 )
