@@ -16,6 +16,14 @@ from imgui_lab4_interface.catalog import match_unit, scan_machines
 from imgui_lab4_interface.storage import machine_roots, open_machine
 from test_processing import write_mesc
 
+
+class Running:
+    """A launched viewer that has not exited."""
+
+    def poll(self) -> None:
+        return None
+
+
 REC = "TZ_SCE014_asap7_20260822_am"
 UNITS = {
     "MSession_0/MUnit_1": (
@@ -402,7 +410,9 @@ def test_results_page_renders_and_opens_in_place(machines, tmp_path, monkeypatch
 
     launched = []
     monkeypatch.setattr(
-        viewers, "launch", lambda argv: launched.append(argv) or tmp_path / "log"
+        viewers,
+        "launch",
+        lambda argv: launched.append(argv) or (Running(), tmp_path / "log"),
     )
     run = "/data/runs/20261023T005441_one-photon-culture"
     app.open_on("home", run, "masknmf-run")

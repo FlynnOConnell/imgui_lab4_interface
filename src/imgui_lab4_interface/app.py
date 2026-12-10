@@ -129,6 +129,10 @@ STATES_FAILED = (
 SECONDS_WATCH = 3.0
 # how often Processes re-reads CPU, memory, GPU and process use while it is shown
 SECONDS_USE = 2.0
+# a viewer that exits sooner than this after launch is reported as not having opened
+SECONDS_STARTING = 20.0
+# the programs portable_file_dialogs draws its dialogs with on Linux
+DIALOGS_LINUX = ("zenity", "matedialog", "qarma", "kdialog")
 # workers that can run for minutes; they get their own threads, so listings and checks never wait behind them
 NAMES_LONG = (
     "transfer",
@@ -471,13 +475,16 @@ def scroll_to_cell(column: int) -> None:
 
 def open_data(
     settings: Settings, path: Path, viewer: Optional[str], args: list[str]
-) -> tuple[Path, str, Path]:
-    """Launch path in viewer with args, or in the viewer for its kind when viewer is None; returns path, the viewer and its log."""
+) -> tuple[Path, str, subprocess.Popen, Path]:
+    """
+    Launch path in viewer with args, or in the viewer for its kind when viewer is None; returns path, the viewer, its
+    process and its log.
+    """
     path = path.expanduser()
     if not path.exists():
         raise FileNotFoundError(f"{path} not found")
     used, argv = viewers.command_open(settings, path, viewer, args)
-    return path, used, viewers.launch(argv)
+    return path, used, *viewers.launch(argv)
 
 
 def kind_of(path: str) -> tuple[str, bool, Optional[str]]:
@@ -643,6 +650,10 @@ class Lab4App:
         self.opener = 0
         self.path_open = ""
         self.picker_data = None
+        # the path being opened, then the last viewer launched: name, viewer, process, log, time, and whether its exit
+        # was reported
+        self.opening = ""
+        self.launched: Optional[dict] = None
         # the typed path's kind once checked: (path, exists, kind)
         self.kind_open: Optional[tuple[str, bool, Optional[str]]] = None
         self.store_opened = idl.JsonPreferenceStore(
@@ -1115,7 +1126,43 @@ class Lab4App:
     def open_data(self, path: str) -> None:
         """Open path with the chosen opener on a worker; poll reports it and adds path to the paths opened before."""
         _, viewer, args, _ = OPENERS[self.opener]
+        self.opening = path
         self.submit("open_data", open_data, self.settings, Path(path), viewer, args)
+
+    def watch_launch(
+        self, name: str, viewer: str, process: subprocess.Popen, log: Path
+    ) -> None:
+        """Follow a launched viewer, so check_launch reports it when it exits without opening."""
+        self.launched = {
+            "name": name,
+            "viewer": viewer,
+            "process": process,
+            "log": log,
+            "time": time.time(),
+            "reported": False,
+        }
+        self.message, self.failed = f"starting {viewer} on {name} (log: {log})", False
+
+    def check_launch(self) -> None:
+        """Report the launched viewer once it exits: an error with the end of its log when it failed or closed while starting."""
+        launch = self.launched
+        if launch is None or launch["reported"]:
+            return
+        code = launch["process"].poll()
+        if code is None:
+            return
+        launch["reported"] = True
+        seconds = time.time() - launch["time"]
+        if code == 0 and seconds > SECONDS_STARTING:
+            self.launched = None
+            return
+        launch["seconds"] = seconds
+        launch["code"] = code
+        launch["tail"] = viewers.read_log_tail(launch["log"])
+        self.message, self.failed = (
+            f"{launch['viewer']} did not open {launch['name']}: exit code {code} after {seconds:.0f} s (log: {launch['log']})",
+            True,
+        )
 
     def check_open(self) -> None:
         """Find the typed path's kind on a worker each time the path changes, for the line under it."""
@@ -1127,6 +1174,12 @@ class Lab4App:
     def open_data_picker(self, folder: bool) -> None:
         """A file dialog for Open data; poll opens its result."""
         if self.picker_data is not None:
+            return
+        if sys.platform == "linux" and not any(map(shutil.which, DIALOGS_LINUX)):
+            self.message, self.failed = (
+                f"no file dialog on this computer (install one of {', '.join(DIALOGS_LINUX)}); paste the path instead",
+                True,
+            )
             return
         start = self.store_opened.default_dir() or str(Path.home())
         self.picker_data = (
@@ -1172,8 +1225,15 @@ class Lab4App:
         self.failed = True
         try:
             if kind is not None:
-                log = viewers.launch(viewers.command(self.settings, kind, local, unit))
-                self.message = f"opened {local.name}{' ' + unit if unit else ''} in {KINDS[kind][0]} (log: {log})"
+                process, log = viewers.launch(
+                    viewers.command(self.settings, kind, local, unit)
+                )
+                self.watch_launch(
+                    name=f"{local.name}{' ' + unit if unit else ''}",
+                    viewer=viewers.VIEWERS[KINDS[kind][0]][1],
+                    process=process,
+                    log=log,
+                )
             elif sys.platform == "win32":
                 os.startfile(local)
                 self.message = f"opened {local.name} in its default app"
@@ -1597,6 +1657,7 @@ class Lab4App:
 
     def poll(self) -> None:
         """Handle finished workers and file dialogs."""
+        self.check_launch()
         for name, future in list(self.futures.items()):
             if not future.done():
                 continue
@@ -1616,16 +1677,19 @@ class Lab4App:
                     self.connect()
                 self.detected = True
             elif name == "open_data":
+                self.opening = ""
                 if error is not None:
                     self.message, self.failed = str(error), True
                 else:
-                    path, viewer, log = future.result()
+                    path, viewer, process, log = future.result()
                     self.store_opened.record_selection(
                         idl.DialogResult(paths=[str(path)])
                     )
-                    self.message, self.failed = (
-                        f"opened {path.name} in the {viewers.VIEWERS[viewer][1]} (log: {log})",
-                        False,
+                    self.watch_launch(
+                        name=path.name,
+                        viewer=viewers.VIEWERS[viewer][1],
+                        process=process,
+                        log=log,
                     )
             elif name == "kind_open":
                 self.kind_open = None if error is not None else future.result()
@@ -2629,6 +2693,7 @@ class Lab4App:
             draw_wrapped(
                 f"Opens in the {opens}" + (f" ({KINDS[kind][2]})" if kind else ""), DIM
             )
+        self.draw_launch()
         imgui.align_text_to_frame_padding()
         imgui.text_disabled("Open with")
         imgui.same_line()
@@ -2646,6 +2711,36 @@ class Lab4App:
                     self.open_data(recent)
                 if imgui.is_item_hovered():
                     idl.wrapped_tooltip(recent)
+
+    def draw_launch(self) -> None:
+        """The state of the last open: reading the path, the viewer starting or running, or the end of its log when it failed."""
+        launch = self.launched
+        dots = "." * (1 + int(time.time() * 2) % 3)
+        if self.opening:
+            draw_wrapped(f"reading {self.opening} {dots}", WARN)
+        elif launch is None:
+            return
+        elif not launch["reported"]:
+            seconds = time.time() - launch["time"]
+            if seconds < SECONDS_STARTING:
+                draw_wrapped(
+                    f"starting {launch['viewer']} on {launch['name']}, {seconds:.0f} s {dots}",
+                    WARN,
+                )
+            else:
+                draw_wrapped(f"{launch['viewer']} is running on {launch['name']}", OK)
+        else:
+            draw_wrapped(
+                f"{launch['viewer']} did not open {launch['name']}: exit code {launch['code']} after "
+                f"{launch['seconds']:.0f} s",
+                ERROR,
+            )
+            draw_wrapped(launch["tail"] or "the log is empty", DIM)
+            if imgui.small_button("Open log"):
+                self.open_local(local=launch["log"], kind=None)
+            imgui.same_line()
+            if imgui.small_button("dismiss##launch"):
+                self.launched = None
 
     def draw_processes(self) -> None:
         """CPU and memory, each GPU, then the Studio's and mbo's running programs and other GPU users."""

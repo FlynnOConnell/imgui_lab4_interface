@@ -67,8 +67,8 @@ def resolve(command: str) -> Optional[str]:
     )
 
 
-def launch(argv: list[str]) -> Path:
-    """Start argv detached and record it for the Processes page; returns its log file."""
+def launch(argv: list[str]) -> tuple[subprocess.Popen, Path]:
+    """Start argv detached and record it for the Processes page; returns the process and its log file."""
     executable = resolve(argv[0])
     if executable is None:
         raise FileNotFoundError(
@@ -87,4 +87,9 @@ def launch(argv: list[str]) -> Path:
             start_new_session=sys.platform != "win32",
         )
     record_launch(pid=process.pid, argv=[executable, *argv[1:]], log=log)
-    return log
+    return process, log
+
+
+def read_log_tail(log: Path, lines: int = 6) -> str:
+    """The last lines of a launch log, for the message when a viewer exits."""
+    return "\n".join(log.read_text(errors="replace").strip().splitlines()[-lines:])

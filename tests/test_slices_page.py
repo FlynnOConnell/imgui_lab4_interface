@@ -12,6 +12,13 @@ from imgui_lab4_interface.app import Lab4App
 from imgui_lab4_interface.slices import ROOT
 
 
+class Running:
+    """A launched viewer that has not exited."""
+
+    def poll(self) -> None:
+        return None
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("IMGUI_LAB4_HOME", str(tmp_path / "home"))
@@ -101,14 +108,14 @@ def test_an_image_opens_its_unit_in_mbo_on_the_mount_or_after_copying(
     monkeypatch.setattr(
         app_module.viewers,
         "launch",
-        lambda argv: launched.append(argv) or tmp_path / "log",
+        lambda argv: launched.append(argv) or (Running(), tmp_path / "log"),
     )
     mesc = tmp_path / "mount" / ROOT.removeprefix("/biohpc/") / "a.mesc"
     mesc.write_bytes(b"mesc")
     app.open_file(path="a.mesc", size=4, unit="MSession_0/MUnit_3")
     assert (
         launched == [["mbo", str(mesc), "--unit", "MSession_0/MUnit_3"]]
-        and "MUnit_3 in mbo" in app.message
+        and "on a.mesc MSession_0/MUnit_3" in app.message
     )
     monkeypatch.setattr(app.storage, "local_path", lambda path: None)
     app.open_file(path="a.mesc", size=4, unit="MSession_0/MUnit_5")
