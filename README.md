@@ -33,11 +33,11 @@ uv run studio   # or lab4
 
 ## Use
 
-1. **Open data** (Overview) replaces mbo's file selection window. **File**, **Folder** or a pasted path opens in the
-   viewer for what it holds, the same one Browse and Results use (table below): masknmf results and ROICaT runs in
-   the masknmf viewer, everything else in the Studio viewer (mbo). The line under a pasted path names the viewer. The
-   menu instead picks the Studio viewer with ROI drawing, metadata only, the `.mesc` trace dashboard, or one viewer
-   for everything. The last five paths are under **Recent**.
+1. **Open data** (Overview) replaces mbo's file selection window. **Open file**, **Open folder** or a pasted path
+   opens in the viewer for what it holds, the same one Browse and Results use (table below): masknmf results and ROICaT
+   runs in the masknmf viewer, everything else in the Studio viewer (mbo). The line under a pasted path names the
+   viewer. **Open with** instead picks a Studio mode (ROI drawing, vnoiser curation, stack annotation, metadata, the
+   `.mesc` trace dashboard) or one viewer for everything. The last five paths are under **Recent**.
 1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
    Lab4 workspace and save them as `~/.lab4/secrets.json` (or set `LAB4_SECRETS_PATH`). Transfers, Browse, Results
    and sidecars work without it.

@@ -2583,7 +2583,7 @@ class Lab4App:
             imgui.end_table()
 
     def draw_open_data(self) -> None:
-        """The opener, File and Folder, a typed path with the viewer it opens in, and the paths opened before."""
+        """Open file and Open folder, a typed path with the viewer it opens in, the opener, and the paths opened before."""
         self.check_open()
         em = imgui.get_font_size()
         imgui.text_colored(ACCENT, f"{fa.ICON_FA_FOLDER_OPEN}  Open data")
@@ -2592,19 +2592,14 @@ class Lab4App:
         )
         spacing = imgui.get_style().item_spacing.x
         width_button = 8 * em
-        imgui.set_next_item_width(
-            imgui.get_content_region_avail().x - 2 * (width_button + spacing)
+        size_open = imgui.ImVec2(
+            (imgui.get_content_region_avail().x - spacing) / 2, 3.2 * em
         )
-        names = [name for name, _, _, _ in OPENERS]
-        _, self.opener = imgui.combo("##opener", self.opener, names)
-        if imgui.is_item_hovered():
-            idl.wrapped_tooltip(OPENERS[self.opener][3])
         idl.push_button_style(THEME, primary=True)
-        imgui.same_line()
-        if imgui.button(f"{fa.ICON_FA_FILE}  File", imgui.ImVec2(width_button, 0)):
+        if imgui.button(f"{fa.ICON_FA_FILE}  Open file", size_open):
             self.open_data_picker(folder=False)
         imgui.same_line()
-        if imgui.button(f"{fa.ICON_FA_FOLDER}  Folder", imgui.ImVec2(width_button, 0)):
+        if imgui.button(f"{fa.ICON_FA_FOLDER}  Open folder", size_open):
             self.open_data_picker(folder=True)
         idl.pop_button_style()
         imgui.set_next_item_width(
@@ -2634,6 +2629,14 @@ class Lab4App:
             draw_wrapped(
                 f"Opens in the {opens}" + (f" ({KINDS[kind][2]})" if kind else ""), DIM
             )
+        imgui.align_text_to_frame_padding()
+        imgui.text_disabled("Open with")
+        imgui.same_line()
+        imgui.set_next_item_width(16 * em)
+        names = [name for name, _, _, _ in OPENERS]
+        _, self.opener = imgui.combo("##opener", self.opener, names)
+        if imgui.is_item_hovered():
+            idl.wrapped_tooltip(OPENERS[self.opener][3])
         opened = [p for p in self.store_opened.recent() if p][:5]
         if opened:
             imgui.text_disabled("Recent")
