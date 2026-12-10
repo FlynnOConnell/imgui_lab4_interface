@@ -71,5 +71,6 @@ def test_a_viewer_that_exits_while_starting_is_reported_with_the_end_of_its_log(
     assert app.failed
     assert app.message.startswith("Studio viewer did not open raw.bin: exit code 3")
     assert app.launched["tail"] == "cannot read raw.bin"
+    assert app.launched["report"].endswith(f"log: {log}\n\ncannot read raw.bin")
     app.executor.shutdown(wait=True)
     app.executor_long.shutdown(wait=True)

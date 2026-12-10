@@ -1159,6 +1159,15 @@ class Lab4App:
         launch["seconds"] = seconds
         launch["code"] = code
         launch["tail"] = viewers.read_log_tail(launch["log"])
+        launch["report"] = "\n".join(
+            [
+                f"{launch['viewer']} did not open {launch['name']}: exit code {code} after {seconds:.0f} s",
+                f"command: {subprocess.list2cmdline(launch['process'].args)}",
+                f"log: {launch['log']}",
+                "",
+                launch["log"].read_text(errors="replace").strip(),
+            ]
+        )
         self.message, self.failed = (
             f"{launch['viewer']} did not open {launch['name']}: exit code {code} after {seconds:.0f} s (log: {launch['log']})",
             True,
@@ -2729,6 +2738,9 @@ class Lab4App:
                 )
             else:
                 draw_wrapped(f"{launch['viewer']} is running on {launch['name']}", OK)
+                imgui.same_line()
+                if imgui.small_button("Open log##running"):
+                    self.open_local(local=launch["log"], kind=None)
         else:
             draw_wrapped(
                 f"{launch['viewer']} did not open {launch['name']}: exit code {launch['code']} after "
@@ -2736,6 +2748,11 @@ class Lab4App:
                 ERROR,
             )
             draw_wrapped(launch["tail"] or "the log is empty", DIM)
+            if imgui.small_button(f"{fa.ICON_FA_COPY}  Copy error"):
+                imgui.set_clipboard_text(launch["report"])
+            if imgui.is_item_hovered():
+                idl.wrapped_tooltip("the command, the exit code and the whole log")
+            imgui.same_line()
             if imgui.small_button("Open log"):
                 self.open_local(local=launch["log"], kind=None)
             imgui.same_line()
@@ -5204,6 +5221,15 @@ class Lab4App:
             for problem in problems[:3]:
                 idl.text_wrapped_colored(WARN, f"{fa.ICON_FA_CIRCLE_INFO}  {problem}")
         elif self.message and self.failed:
+            if imgui.small_button(f"{fa.ICON_FA_COPY}##copy_message"):
+                launch = self.launched
+                failed_launch = launch is not None and launch["reported"]
+                imgui.set_clipboard_text(
+                    launch["report"] if failed_launch else self.message
+                )
+            if imgui.is_item_hovered():
+                idl.wrapped_tooltip("copy this error")
+            imgui.same_line()
             idl.text_wrapped_colored(
                 ERROR, f"{fa.ICON_FA_CIRCLE_EXCLAMATION}  {self.message}"
             )
