@@ -196,28 +196,44 @@ PAGES_BETA = ("slices",)
 # before the path, tooltip
 OPENERS = (
     (
-        "Matching viewer",
+        "Auto",
         None,
         [],
-        "the viewer for what the path holds: the masknmf viewer for masknmf results and ROICaT runs, the Studio "
-        "viewer for the rest",
+        "the viewer for what the path holds: masknmf for masknmf results and ROICaT runs, the Studio for the rest",
     ),
-    ("Studio viewer", "mbo", [], "imaging data, and suite2p and vnoiser results"),
+    ("Studio", "mbo", [], "imaging data, and suite2p and vnoiser results"),
     (
-        "Studio viewer, ROI drawing",
+        "Studio (ROI drawing)",
         "mbo",
         ["view", "--widget", "manualroi"],
-        "the Studio viewer with the ROIs panel on, to draw and label ROIs",
+        "the Studio with the ROIs panel on, to draw and label ROIs",
     ),
-    ("Metadata", "mbo", ["view", "--metadata"], "the file's metadata, without images"),
     (
-        "Trace dashboard",
+        "Studio (vnoiser curation)",
+        "mbo",
+        ["curate"],
+        "event curation of a vnoiser PF folder or a line-scan .mesc",
+    ),
+    (
+        "Studio (stack annotation)",
+        "mbo",
+        ["stack-annotate"],
+        "a Z-stack in XY, XZ, YZ and 3D, to annotate dendrites and spines",
+    ),
+    (
+        "Studio (metadata)",
+        "mbo",
+        ["view", "--metadata"],
+        "the file's metadata, without images",
+    ),
+    (
+        "Studio (trace dashboard)",
         "mbo",
         ["dashboard"],
         ".mesc files: each unit's ROI traces as figures for slides",
     ),
     (
-        "masknmf viewer",
+        "masknmf",
         "masknmf",
         ["view"],
         "masknmf demixing and classification results, and ROICaT tracking",
