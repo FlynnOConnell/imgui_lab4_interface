@@ -19,7 +19,7 @@ def lab4_clicks(tmp: Path) -> dict:
 
     import imgui_lab4_interface.app as app_module
 
-    app_module.find_mounts = lambda base: []
+    app_module.find_mounts = lambda base, cluster_root: []
     idl.ensure_assets()
     app = lab4_app(tmp)
     app.page = "recordings"

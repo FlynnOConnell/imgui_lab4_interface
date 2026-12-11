@@ -526,10 +526,60 @@ def mounted_shares() -> list[Mount]:
     return found
 
 
-def find_mounts(base: str = "/biohpc") -> list[Mount]:
-    """Local folders whose remote share is base."""
-    mounts = mapped_drives() if sys.platform == "win32" else mounted_shares()
-    return [m for m in mounts if shows(m.remote, base)]
+def gvfs_shares(dir_gvfs: Optional[Path] = None) -> list[Mount]:
+    """
+    SMB shares the GNOME file manager mounted (smb://host/share in Files, Ubuntu's default way in), as
+    /run/user/<uid>/gvfs/smb-share:server=host,share=name folders; `mount` lists only gvfsd-fuse for them all.
+    """
+    dir_gvfs = dir_gvfs or Path(f"/run/user/{os.getuid()}/gvfs")
+    if not dir_gvfs.is_dir():
+        return []
+    found = []
+    for folder in dir_gvfs.iterdir():
+        kind, _, keys = folder.name.partition(":")
+        if kind != "smb-share":
+            continue
+        fields = dict(key.partition("=")[::2] for key in keys.split(","))
+        found.append(Mount(str(folder), f"//{fields['server']}/{fields['share']}"))
+    return found
+
+
+def share_path(remote: str) -> str:
+    """
+    The remote folder a share shows, e.g. /project for //lamella.biohpc.swmed.edu/project, \\\\host\\project,
+    smb://host/project or me@host:/project; empty when remote names none.
+    """
+    remote = remote.replace("\\", "/").removeprefix("smb:")
+    if remote.startswith("//"):
+        return "/" + remote[2:].partition("/")[2].rstrip("/")
+    _, colon, path = remote.partition(":")
+    return path.rstrip("/") if colon and path.startswith("/") else ""
+
+
+def find_mounts(base: str = "/biohpc", cluster_root: str = "") -> list[Mount]:
+    """
+    Local folders showing base: shares of base itself, and folders inside a share of a folder above cluster_root,
+    the path base has on BioHPC, e.g. <share>/OBI/OBI_faculty/Losonczy_lab/shared in a share of /project.
+    """
+    if sys.platform == "win32":
+        mounts = mapped_drives()
+    else:
+        mounts = mounted_shares() + (
+            gvfs_shares() if sys.platform.startswith("linux") else []
+        )
+    found = [m for m in mounts if shows(m.remote, base)]
+    for mount in mounts:
+        shown = share_path(mount.remote)
+        if (
+            not cluster_root
+            or shown in ("", "/")
+            or not cluster_root.startswith(shown + "/")
+        ):
+            continue
+        local = Path(mount.root) / cluster_root[len(shown) + 1 :]
+        if local.is_dir():
+            found.append(Mount(str(local), mount.remote + cluster_root[len(shown) :]))
+    return found
 
 
 def open_storage(settings: Settings) -> Storage:

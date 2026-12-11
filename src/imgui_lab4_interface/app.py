@@ -146,6 +146,12 @@ NAMES_LONG = (
 )
 COLORS_RUN = {"done": OK, "completed": OK, "failed": ERROR, "running": ACCENT}
 NAMES_REACH = {"local": "This computer", "mounted": "Mounted here", "ssh": "SSH"}
+# how to mount BioHPC's lamella SMB gateway; find_mounts finds the share's Losonczy_lab/shared folder
+HINT_MOUNT = (
+    r"map \\lamella.biohpc.swmed.edu\project to a drive letter"
+    if sys.platform == "win32"
+    else "in Files, Other Locations, connect to smb://lamella.biohpc.swmed.edu/project"
+)
 
 # rail pages: key, icon, name, subtitle
 PAGES = (
@@ -709,7 +715,9 @@ class Lab4App:
 
     def detect_mounts(self) -> None:
         self.mounts = None
-        self.submit("mounts", find_mounts, self.settings.mount_base)
+        self.submit(
+            "mounts", find_mounts, self.settings.mount_base, self.settings.cluster_root
+        )
 
     def use_mount(self, mount: Mount) -> None:
         self.settings.backend = "mounted"
@@ -2272,8 +2280,7 @@ class Lab4App:
         if self.status is None:
             color, state = DIM, "checking"
         elif (
-            self.settings.backend == "mounted"
-            and not self.settings.mount_root.strip()
+            self.settings.backend == "mounted" and not self.settings.mount_root.strip()
         ):
             color, state = WARN, "not set up"
         elif self.status:
@@ -2286,8 +2293,7 @@ class Lab4App:
         )
         spacing = imgui.get_style().item_spacing.x
         width_user = (
-            imgui.calc_text_size(text_user).x
-            + 2 * imgui.get_style().frame_padding.x
+            imgui.calc_text_size(text_user).x + 2 * imgui.get_style().frame_padding.x
         )
         text_update = f"{fa.ICON_FA_CIRCLE_ARROW_UP}  update"
         update = self.environment is not None and not self.environment.blocked
@@ -2328,11 +2334,7 @@ class Lab4App:
         imgui.same_line(0, 2 * spacing)
         imgui.text_colored(color, text)
         if imgui.is_item_hovered():
-            lab = (
-                f"Lab4: {self.db.credentials.label()}"
-                if self.db
-                else "Lab4: offline"
-            )
+            lab = f"Lab4: {self.db.credentials.label()}" if self.db else "Lab4: offline"
             idl.wrapped_tooltip(
                 f"{lab}\n{self.storage.label}"
                 + (f": {self.status}" if self.status else "")
@@ -4136,7 +4138,9 @@ class Lab4App:
         em = imgui.get_font_size()
         if self.environment_missing:
             draw_wrapped(f"Nothing to update here: {self.environment_missing}.", WARN)
-            draw_wrapped("The installer makes an environment that updates from this tab:", DIM)
+            draw_wrapped(
+                "The installer makes an environment that updates from this tab:", DIM
+            )
             imgui.text_colored(CODE, environment.INSTALL_HINT)
             return
         checking = "environment" in self.futures
@@ -4145,7 +4149,9 @@ class Lab4App:
             if checking:
                 imgui.text_colored(DIM, "comparing with pml_envs main")
             else:
-                draw_wrapped(f"cannot read the environment: {self.error_environment}", ERROR)
+                draw_wrapped(
+                    f"cannot read the environment: {self.error_environment}", ERROR
+                )
                 if imgui.button("Check again"):
                     self.check_environment()
             return
@@ -4198,9 +4204,7 @@ class Lab4App:
             imgui.table_headers_row()
             for change in found.changes:
                 moved = change.kind in ("by hand", "update", "new")
-                color = (
-                    WARN if change.kind == "by hand" else ACCENT if moved else DIM
-                )
+                color = WARN if change.kind == "by hand" else ACCENT if moved else DIM
                 imgui.table_next_row()
                 imgui.table_next_column()
                 imgui.text_colored(TEXT if change.git else DIM, change.name)
@@ -4249,7 +4253,9 @@ class Lab4App:
 
     def draw_pages_settings(self) -> None:
         """A checkbox per page that can leave the rail."""
-        draw_wrapped("Pages to show in the rail. Beta pages are incomplete and start off.", DIM)
+        draw_wrapped(
+            "Pages to show in the rail. Beta pages are incomplete and start off.", DIM
+        )
         imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
         for key, icon, name, hint in PAGES:
             if key in PAGES_FIXED:
@@ -5022,8 +5028,7 @@ class Lab4App:
                 imgui.text_disabled(f"looking for {s.mount_base} mounts...")
             elif not self.mounts:
                 draw_wrapped(
-                    f"no {s.mount_base} mount found; map the share first (e.g. SSHFS-Win)",
-                    DIM,
+                    f"no {s.mount_base} mount found; {HINT_MOUNT}, then Detect", DIM
                 )
             else:
                 imgui.text_disabled(f"{s.mount_base} mounts found:")

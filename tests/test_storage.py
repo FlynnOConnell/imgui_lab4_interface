@@ -201,6 +201,53 @@ def test_shows_matches_the_share_not_the_letter():
     assert not shows("flynn@server:/home2", "/biohpc")
 
 
+def test_an_smb_share_of_project_is_found_at_the_lab_folder(tmp_path, monkeypatch):
+    from imgui_lab4_interface import storage
+
+    cluster_root = Settings().cluster_root
+    dir_gvfs = tmp_path / "gvfs"
+    dir_share = (
+        dir_gvfs / "smb-share:server=lamella.biohpc.swmed.edu,share=project,user=s123"
+    )
+    dir_session = (
+        dir_share
+        / "OBI/OBI_faculty/Losonczy_lab/shared/data4/turi/imagingData/284_3/10_22_26"
+    )
+    dir_session.mkdir(parents=True)
+    (dir_gvfs / "sftp:host=other").mkdir()
+    gvfs_shares = storage.gvfs_shares
+    monkeypatch.setattr(storage, "gvfs_shares", lambda: gvfs_shares(dir_gvfs))
+    monkeypatch.setattr(
+        storage,
+        "mounted_shares",
+        lambda: [
+            storage.Mount("/mnt/sshfs", "100.117.75.71:"),
+            storage.Mount("/mnt/elsewhere", "//lamella.biohpc.swmed.edu/work"),
+        ],
+    )
+
+    found = storage.find_mounts("/biohpc", cluster_root)
+    assert found == [
+        storage.Mount(
+            str(dir_share / "OBI/OBI_faculty/Losonczy_lab/shared"),
+            "//lamella.biohpc.swmed.edu/project/OBI/OBI_faculty/Losonczy_lab/shared",
+        )
+    ]
+    mounted = MountedStorage(found[0].root, "/biohpc")
+    assert mounted.local("/biohpc/data4/turi/imagingData/284_3/10_22_26") == dir_session
+    assert [
+        storage.share_path(remote)
+        for remote in (
+            "//lamella.biohpc.swmed.edu/project",
+            r"\\lamella.biohpc.swmed.edu\project",
+            "smb://lamella.biohpc.swmed.edu/project",
+            "me@host:/project",
+            "100.117.75.71:",
+            "gvfsd-fuse",
+        )
+    ] == ["/project", "/project", "/project", "/project", "", ""]
+
+
 def test_transfer_makes_one_new_folder_but_not_its_parents(tmp_path):
     source = tmp_path / "a.txt"
     source.write_text("a")

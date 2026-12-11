@@ -244,7 +244,9 @@ def test_one_detected_mount_fills_an_unset_root(tmp_path, monkeypatch):
 
     monkeypatch.setenv("IMGUI_LAB4_HOME", str(tmp_path))
     found = [Mount("Y:\\", r"\\sshfs.kr\me@host!2216\biohpc")]
-    monkeypatch.setattr("imgui_lab4_interface.app.find_mounts", lambda base: found)
+    monkeypatch.setattr(
+        "imgui_lab4_interface.app.find_mounts", lambda base, cluster_root: found
+    )
     app = Lab4App(Settings())
     wait(list(app.futures.values()))
     app.poll()

@@ -8,7 +8,9 @@ from imgui_lab4_interface import environment
 from imgui_lab4_interface.environment import Change, Environment, Program
 
 
-def package(name, locked, installed, remote, git=True, drifted=False, changed_upstream=False):
+def package(
+    name, locked, installed, remote, git=True, drifted=False, changed_upstream=False
+):
     """A stand-in for pml_envs.environment.Package, which this checkout's environment may not have."""
     return SimpleNamespace(
         name=name,
@@ -21,7 +23,9 @@ def package(name, locked, installed, remote, git=True, drifted=False, changed_up
     )
 
 
-def found(changes, programs=(), error_remote="", pyproject_differs=False) -> Environment:
+def found(
+    changes, programs=(), error_remote="", pyproject_differs=False
+) -> Environment:
     return Environment(
         dir_env=Path("/envs/pml"),
         source="pml",
@@ -36,12 +40,16 @@ def found(changes, programs=(), error_remote="", pyproject_differs=False) -> Env
 
 
 def test_a_released_package_with_a_newer_pin_upstream_is_an_update():
-    change = environment.change_of(package("masknmf", "aaa", "aaa", "bbb", changed_upstream=True))
+    change = environment.change_of(
+        package("masknmf", "aaa", "aaa", "bbb", changed_upstream=True)
+    )
     assert (change.kind, change.installed, change.target) == ("update", "aaa", "bbb")
 
 
 def test_a_package_installed_by_hand_goes_back_to_the_released_pin():
-    swapped = environment.change_of(package("masknmf", "aaa", "0.1.0", "aaa", drifted=True))
+    swapped = environment.change_of(
+        package("masknmf", "aaa", "0.1.0", "aaa", drifted=True)
+    )
     assert (swapped.kind, swapped.target) == ("by hand", "aaa")
     both = environment.change_of(
         package("masknmf", "aaa", "0.1.0", "bbb", drifted=True, changed_upstream=True)
@@ -50,13 +58,17 @@ def test_a_package_installed_by_hand_goes_back_to_the_released_pin():
 
 
 def test_new_dropped_and_current_packages():
-    new = environment.change_of(package("zarr", "", "", "3.4.2", git=False, changed_upstream=True))
+    new = environment.change_of(
+        package("zarr", "", "", "3.4.2", git=False, changed_upstream=True)
+    )
     assert (new.kind, new.target) == ("new", "3.4.2")
     dropped = environment.change_of(
         package("old", "1.0", "1.0", "removed", git=False, changed_upstream=True)
     )
     assert (dropped.kind, dropped.target) == ("dropped", "1.0")
-    assert environment.change_of(package("vnoiser", "aaa", "aaa", "aaa")).kind == "current"
+    assert (
+        environment.change_of(package("vnoiser", "aaa", "aaa", "aaa")).kind == "current"
+    )
 
 
 def test_only_changes_an_update_makes_are_pending():
@@ -66,7 +78,10 @@ def test_only_changes_an_update_makes_are_pending():
     assert found([current, dropped]).blocked == "nothing to update"
     assert found([current, dropped, update]).pending == [update]
     assert found([update]).blocked == ""
-    assert found([update], error_remote="cannot read the spec").blocked == "cannot read the spec"
+    assert (
+        found([update], error_remote="cannot read the spec").blocked
+        == "cannot read the spec"
+    )
 
 
 def test_other_programs_block_the_update_on_windows_only(monkeypatch):
@@ -80,9 +95,13 @@ def test_other_programs_block_the_update_on_windows_only(monkeypatch):
 
 def test_a_program_counts_by_its_executable_or_its_first_argument():
     dir_venv = Path("/envs/pml/.venv")
-    assert environment.is_under(dir_venv, ["/usr/bin/python3.12", "/envs/pml/.venv/bin/python"])
+    assert environment.is_under(
+        dir_venv, ["/usr/bin/python3.12", "/envs/pml/.venv/bin/python"]
+    )
     assert environment.is_under(dir_venv, ["/envs/pml/.venv/bin/python", None])
-    assert not environment.is_under(dir_venv, ["/usr/bin/python3.12", "/envs/pml-old/.venv/bin/python"])
+    assert not environment.is_under(
+        dir_venv, ["/usr/bin/python3.12", "/envs/pml-old/.venv/bin/python"]
+    )
     assert not environment.is_under(dir_venv, [None])
 
 
@@ -96,11 +115,15 @@ def test_the_last_update_is_judged_by_the_logs_last_outcome_line(tmp_path):
     assert environment.read_last_update(log) is None
     log.write_text("waiting for process 12 to exit\n + zarr==3.4.2\n")
     assert environment.read_last_update(log) is None
-    log.write_text("waiting for process 12 to exit\nerror: uv sync failed with exit code 2\n")
+    log.write_text(
+        "waiting for process 12 to exit\nerror: uv sync failed with exit code 2\n"
+    )
     failed = environment.read_last_update(log)
     assert (failed.ok, failed.line) == (False, "error: uv sync failed with exit code 2")
     assert isinstance(failed.when, datetime)
-    log.write_text("Installed 1 package in 9ms\nsynced /envs/pml to envs/pml on pml_envs main\n")
+    log.write_text(
+        "Installed 1 package in 9ms\nsynced /envs/pml to envs/pml on pml_envs main\n"
+    )
     assert environment.read_last_update(log).ok
 
 

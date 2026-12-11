@@ -58,7 +58,11 @@ def test_a_viewer_that_exits_while_starting_is_reported_with_the_end_of_its_log(
     log = tmp_path / "viewer.log"
     with log.open("w") as out:
         process = subprocess.Popen(
-            [sys.executable, "-c", "import sys; print('cannot read raw.bin'); sys.exit(3)"],
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('cannot read raw.bin'); sys.exit(3)",
+            ],
             stdout=out,
         )
     app.watch_launch(name="raw.bin", viewer="Studio viewer", process=process, log=log)

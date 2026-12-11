@@ -84,7 +84,7 @@ def browse_clicks(tmp: Path) -> dict:
     import imgui_lab4_interface.app as app_module
     from imgui_lab4_interface import Settings
 
-    app_module.find_mounts = lambda base: []
+    app_module.find_mounts = lambda base, cluster_root: []
     mount = tmp / "mount"
     (mount / "flynn" / "M231").mkdir(parents=True)
     (mount / "flynn" / "rec.h5").write_bytes(b"\x89HDF\r\n\x1a\n")
@@ -120,7 +120,7 @@ def slice_clicks(tmp: Path) -> dict:
     import imgui_lab4_interface.app as app_module
     from imgui_lab4_interface import Settings
 
-    app_module.find_mounts = lambda base: []
+    app_module.find_mounts = lambda base, cluster_root: []
     idl.ensure_assets()
     app = app_module.Lab4App(
         Settings(mount_root=str(tmp / "mount"), mount_base="/biohpc")
@@ -155,7 +155,7 @@ def slice_cells(tmp: Path) -> dict:
     import imgui_lab4_interface.app as app_module
     from imgui_lab4_interface import Settings
 
-    app_module.find_mounts = lambda base: []
+    app_module.find_mounts = lambda base, cluster_root: []
     idl.ensure_assets()
     app = app_module.Lab4App(
         Settings(mount_root=str(tmp / "mount"), mount_base="/biohpc")
@@ -241,7 +241,7 @@ def slice_toolbar(tmp: Path, width: int) -> dict:
     import imgui_lab4_interface.app as app_module
     from imgui_lab4_interface import Settings
 
-    app_module.find_mounts = lambda base: []
+    app_module.find_mounts = lambda base, cluster_root: []
     idl.ensure_assets()
     app = app_module.Lab4App(
         Settings(mount_root=str(tmp / "mount"), mount_base="/biohpc")

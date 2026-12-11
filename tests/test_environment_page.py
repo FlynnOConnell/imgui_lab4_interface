@@ -59,7 +59,9 @@ def run_frames(driver: Driver) -> None:
     driver.app.executor_long.shutdown(wait=True)
 
 
-def test_the_environment_tab_draws_every_kind_of_row_and_the_confirm(tmp_path, monkeypatch):
+def test_the_environment_tab_draws_every_kind_of_row_and_the_confirm(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("IMGUI_LAB4_HOME", str(tmp_path / "home"))
     monkeypatch.setattr("imgui_lab4_interface.environment.missing", lambda: "")
     monkeypatch.setattr(Lab4App, "check_environment", lambda self: None)
