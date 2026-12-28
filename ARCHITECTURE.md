@@ -86,8 +86,8 @@ Recording key is hardcoded, so both the dev fixtures' and `lab4.tables`' subject
 
 `Schema.folders` holds the BioHPC folders the user may save to, from `lab4_ops.my_folders()`, or None on a server
 without it (before Lab4's migration 0006), where nothing is limited. `follow_folders` hands the list to the storage,
-whose three writes raise `PermissionError` outside it; the pages check the same list first to say why. The limit is this
-program's: it does not stop other programs, or this one signed out, from writing where the mount or ssh account can.
+whose three writes raise `PermissionError` outside it; the pages check the same list first and show the reason. Other
+programs, and this one signed out, still write wherever the mount or ssh account can.
 
 `register` inserts ExptGroup, Subject and Session when their key is missing (checked first, since NOT NULL fires
 before `ON CONFLICT`), then Recording, in one transaction. `data_path` must be under `/biohpc`.
@@ -122,9 +122,9 @@ starts with its user's id, and `Host` answers for it only to that user.
 `confine.py` starts each viewer under Landlock: it reads `/biohpc`, the environment and the system's libraries, and
 writes in the user's folders, its own home (`<state>/<user>/viewers`) and `/dev`. The credentials in `<state>/<user>`
 are closed to it. A viewer of a recording outside the user's folders runs with settings of its own
-(`viewers/.mbo_elsewhere`), whose save folder starts as `studio/` in the default folder. A folder added to the user's list reaches viewers opened after that. On kernels before 6.2
-(lab-research runs 5.15) Landlock does not stop a direct `truncate(2)` of a file outside; opening one to write is
-stopped on every version.
+(`viewers/.mbo_elsewhere`), whose save folder starts as `studio/` in the default folder. A folder added to the user's
+list reaches viewers opened after that. On kernels before 6.2 (lab-research runs 5.15) Landlock does not stop a direct
+`truncate(2)` of a file outside; opening one to write is stopped on every version.
 
 pml_utilities draws the window (`CanvasWindow`) and carries it to the browser (`Gateway`); it is imported only here.
 

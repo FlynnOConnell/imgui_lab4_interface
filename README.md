@@ -45,8 +45,8 @@ uv run studio   # or lab4
    - *Connection*: a mounted share (e.g. `X:\` showing `/biohpc`) or ssh (an alias or `user@host`, keys set up).
      With no mount root set, a single `/biohpc` mount found on this machine is used; with none, ssh to
      `lab-research`, the lab server alias pml_utilities uses. **Detect** lists mounts.
-   - *Destinations*: the folders Transfer offers while signed out. Signed in to Lab4, it offers your Lab4 folders and
-     nothing can be saved outside them; an owner or superuser changes the list on the website (**User folders**).
+   - *Destinations*: the folders Transfer offers while signed out of Lab4. Signed in, you save only in your Lab4
+     folders, which an owner or superuser edits on the website (**User folders**).
    - *Pages*: the pages in the rail. Beta pages (Human slices) are incomplete and start off.
    - *Machines*: the computers Results catalogs (this one, lab machines, home computers). Each is reached as
      *this computer*, *mounted here* (a local folder showing one of its folders, e.g. `~/pml-w1` showing
@@ -129,7 +129,7 @@ python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host 
 
 Select a file in Browse storage to open it in a tab: the Studio viewer (or double-click), the dashboard for a `.mesc`,
 the stack annotator for a Z-stack. A hidden tab keeps its program and draws nothing. masknmf and voltage results open
-only on the desktop. The dashboard and the annotator need a pml_utilities whose `window_server` lists them.
+only on the desktop. The dashboard and the annotator need pml_utilities newer than 4.1.1.
 
 Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kernel enforces this, so the machine needs
 Linux 5.13 or later. Work on a recording outside those folders is saved in `studio/` in the user's default folder.

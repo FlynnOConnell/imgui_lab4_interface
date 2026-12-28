@@ -1,21 +1,13 @@
 """
-PML Studio in a browser, as the Lab4 website shows it: one window process per signed-in person, and one per viewer they
-open from it, each in a tab.
+PML Studio in a browser, on the Lab4 website: one window process per signed-in person and one per viewer, in tabs.
+ARCHITECTURE.md describes the sign-in and the limits on viewers.
 
-Host answers /studio-live/ behind the website's Caddy. It passes the browser's Lab4 cookie on to the website to learn
-who is asking, and starts that person a window of their own with their own Lab4 credentials. A viewer's address works
-only for the person who opened it. The window asks for a viewer with the key Host gave it; the viewer runs confined
-(confine.py), so it reads /biohpc and writes only in its user's Lab4 folders.
-
-Host answers
     /                       the tabs (assets/tabs.html)
     /window/                the caller's PML Studio
     /viewers                the caller's viewers, as json
     /viewers/<id>/          one viewer
     /viewers/<id>/close     stops it (POST)
     /open                   starts one (POST, from a window)
-
-Needs pml_utilities with its server extra, which draws the window and carries it to the browser.
 
     python -m imgui_lab4_interface.hosted serve --lab4 http://127.0.0.1:5000 --biohpc /biohpc
 """
@@ -93,13 +85,12 @@ STYLE_PAGE = (
 )
 # exit codes of a window that is running, was closed, or was stopped by the host
 ENDED = (None, 0, -signal.SIGTERM, -signal.SIGKILL)
-# how long one answer from the website stands for a cookie, so signing out reaches the window within it
+# the website is asked about a cookie again after this, so a window closes this long after signing out
 SECONDS_CALLER = 30
-TIMEOUT_LAB4 = 10
-TIMEOUT_HOST = 10
+SECONDS_TIMEOUT = 10
 BYTES_REQUEST_MAX = 65536
 PAGE_TABS = DIR_ASSETS / "tabs.html"
-# viewer: the module that serves it with its first arguments, and its name in a tab
+# viewer: (module and its first arguments, name in a tab)
 VIEWERS = {
     "studio": (("mbo_utilities.gui.studio_server",), ""),
     "dashboard": (("mbo_utilities.gui.window_server", "dashboard"), "dashboard"),
@@ -108,11 +99,11 @@ VIEWERS = {
         "annotation",
     ),
 }
-# kinds of file that can be a Z-stack; a .mesc holds several, so its unit is asked for
+# a .mesc holds several Z-stacks, so the user picks its unit
 KINDS_STACK = ("mesc", "tiff", "zarr")
-# where work on a recording outside the user's folders is saved, in their default folder
+# work on a recording outside the user's folders is saved here, in their default folder
 FOLDER_ELSEWHERE = "studio"
-# what a viewer reads besides /biohpc and its Python: libraries, drivers and their settings
+# libraries, drivers and their settings, which a viewer reads besides /biohpc and its Python
 FOLDERS_SYSTEM = ("/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/sys")
 
 
@@ -222,7 +213,7 @@ class HostedApp(Lab4App):
             headers={SESSION_KEY_HEADER: os.environ[SESSION_KEY_ENV]},
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_HOST):
+            with urllib.request.urlopen(request, timeout=SECONDS_TIMEOUT):
                 pass
         except urllib.error.HTTPError as e:
             self.message = e.read().decode()
@@ -290,7 +281,7 @@ def serve_window(port: int, mount_root: str, host: str, parent_pid: int) -> None
 
 
 class Caller(NamedTuple):
-    """A signed-in Lab4 user, as the website names them."""
+    """A signed-in Lab4 user."""
 
     user_id: int
     username: str
@@ -301,17 +292,33 @@ class Viewer(Session):
     """One viewer process; widget is its key in VIEWERS."""
 
     unit: str = ""
-    # when its user last asked for it, so the tabs bring it forward
+    # time of the user's last request to open it; the tabs show a viewer when this changes
     asked: float = 0.0
 
     @property
     def detail(self) -> str:
-        """The unit and the viewer, for a title after the file's name."""
+        """The unit and the viewer's name, e.g. "MUnit_30 annotation"."""
         return f"{self.unit.rpartition('/')[2]} {VIEWERS[self.widget][1]}".strip()
 
     @property
     def title(self) -> str:
         return f"{self.name} {self.detail}".strip()
+
+
+def start_process(
+    command: list[str], log: Path, environment: dict, cwd: Optional[Path] = None
+) -> subprocess.Popen:
+    """Start command in a session of its own, with its output in log."""
+    with log.open("wb") as out:
+        return subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            env=environment,
+            cwd=cwd,
+            start_new_session=True,
+        )
 
 
 def command_confined(
@@ -358,11 +365,11 @@ class Host(Gateway):
         request = urllib.request.Request(
             f"{self.lab4}/api/v1/{path}", headers={"Cookie": cookie}
         )
-        with urllib.request.urlopen(request, timeout=TIMEOUT_LAB4) as response:
+        with urllib.request.urlopen(request, timeout=SECONDS_TIMEOUT) as response:
             return json.load(response)
 
     async def caller(self, scope) -> tuple[Optional[Caller], str]:
-        """Who sent the request, None when signed out, and their cookie header."""
+        """The sender of the request, None when signed out, and their cookie header."""
         cookie = "; ".join(
             value.decode("latin-1")
             for name, value in scope["headers"]
@@ -414,17 +421,14 @@ class Host(Gateway):
             unit (str): Unit of a .mesc, else its first
             folders (list[str]): /biohpc folders the user can write in
         """
+        unit = unit or ""
         root = Path(self.mount_root).resolve(strict=True)
         local = Path(path).resolve(strict=True)
         if not local.is_relative_to(root):
             raise PermissionError(f"{local.name} is outside {ROOT}")
         opened = self.viewers(user)
         for session in opened:
-            if (session.widget, session.path, session.unit) == (
-                viewer,
-                local,
-                unit or "",
-            ):
+            if (session.widget, session.path, session.unit) == (viewer, local, unit):
                 session.asked = time.time()
                 return session
         if len(opened) >= self.max_viewers:
@@ -432,7 +436,7 @@ class Host(Gateway):
                 f"{self.max_viewers} viewers are open, the most one person can have; close a tab first"
             )
         self.check_room()
-        # /biohpc folders as they are here; one that does not exist yet has nothing to save beside
+        # confine.py opens every folder it is given, so one that does not exist is left out
         writable = [
             p
             for p in (
@@ -455,24 +459,17 @@ class Host(Gateway):
         ]
         log = home / f"{name}.log"
         environment = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
-        with log.open("wb") as out:
-            process = subprocess.Popen(
-                command_confined(command, str(root), home, writable),
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                env={
-                    **environment,
-                    SESSION_KEY_ENV: key,
-                    "HOME": str(home),
-                    "MBO_DIR": str(settings),
-                    "TMPDIR": str(home / "tmp"),
-                },
-                cwd=home,
-                start_new_session=True,
-            )
+        environment |= {
+            SESSION_KEY_ENV: key,
+            "HOME": str(home),
+            "MBO_DIR": str(settings),
+            "TMPDIR": str(home / "tmp"),
+        }
+        process = start_process(
+            command_confined(command, str(root), home, writable), log, environment, home
+        )
         session = Viewer(name, local, viewer, port, key, log, process)
-        session.unit, session.asked = unit or "", time.time()
+        session.unit, session.asked = unit, time.time()
         self.sessions[name] = session
         return session
 
@@ -493,25 +490,19 @@ class Host(Gateway):
         path_credentials.write_text(json.dumps(credentials))
         port, key = _free_port(), os.urandom(24).hex()
         log = folder / "window.log"
-        with log.open("wb") as out:
-            process = subprocess.Popen(
-                [
-                    *(sys.executable, "-m", "imgui_lab4_interface.hosted", "window"),
-                    *("--port", str(port), "--biohpc", self.mount_root),
-                    *("--studio", f"http://127.0.0.1:{self.port}"),
-                    *("--parent-pid", str(os.getpid())),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                env={
-                    **os.environ,
-                    SESSION_KEY_ENV: key,
-                    "IMGUI_LAB4_HOME": str(folder),
-                    "LAB4_SECRETS_PATH": str(path_credentials),
-                },
-                start_new_session=True,
-            )
+        command = [
+            *(sys.executable, "-m", "imgui_lab4_interface.hosted", "window"),
+            *("--port", str(port), "--biohpc", self.mount_root),
+            *("--studio", f"http://127.0.0.1:{self.port}"),
+            *("--parent-pid", str(os.getpid())),
+        ]
+        environment = {
+            **os.environ,
+            SESSION_KEY_ENV: key,
+            "IMGUI_LAB4_HOME": str(folder),
+            "LAB4_SECRETS_PATH": str(path_credentials),
+        }
+        process = start_process(command, log, environment)
         session = Session(
             str(caller.user_id), Path(caller.username), "", port, key, log, process
         )
@@ -663,13 +654,13 @@ class Host(Gateway):
         await _respond(send, status, page, "text/html; charset=utf-8")
 
     def same_site(self, scope) -> bool:
-        """Whether a page of the site itself sent the request, not one that borrows the visitor's cookie."""
+        """Whether the request came from a page of this site; another site's page can send the visitor's cookie too."""
         headers = dict(scope["headers"])
         origin = urlsplit(headers.get(b"origin", b"").decode("latin-1")).netloc
         return origin == headers.get(b"host", b"").decode("latin-1")
 
     async def _websocket(self, scope, receive, send) -> None:
-        """Carry the caller's own window or viewer; a page of another site is refused, whatever cookie it sends."""
+        """Carry the caller's window or viewer, for pages of this site only."""
         try:
             caller, _ = await self.caller(scope)
         except OSError:
@@ -731,7 +722,7 @@ def main() -> None:
     window.add_argument("--parent-pid", type=int, required=True)
     for command in (serve, window):
         command.add_argument(
-            "--biohpc", default=ROOT, help="where /biohpc is mounted here"
+            "--biohpc", default=ROOT, help="local folder /biohpc is mounted at"
         )
     args = parser.parse_args()
     if args.command == "window":
