@@ -472,7 +472,7 @@ def test_window_edits_a_recording_and_rewrites_its_sidecar(
     app.confirm["run"](*app.confirm["args"])
     app.confirm = None
     settle(app)
-    assert app.message == "saved to Lab4 and rewrote the sidecar", app.message
+    assert app.message == "saved to Lab4 and the metadata file", app.message
     assert app.db.recordings(f"{tag}-mouse")[0]["ui_label"] == "day 1"
     sidecar = json.loads((folder / "rec.h5.lab4.json").read_text())
     assert sidecar != json.loads(sidecar_before)
