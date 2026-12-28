@@ -94,6 +94,20 @@ def test_each_person_gets_their_own_credentials(host):
     ]
 
 
+def test_a_window_asks_the_address_its_host_listens_on(host, monkeypatch):
+    commands = []
+    monkeypatch.setattr(
+        hosted, "start_process", lambda command, *_: commands.append(command)
+    )
+    for listens, asked in (("10.0.0.7", "10.0.0.7"), ("0.0.0.0", "127.0.0.1")):
+        host.host = listens
+        Host.start(host, Caller(1, "ann"), {})
+        command = commands[-1]
+        address = command[command.index("--studio") + 1]
+        assert address == f"http://{asked}:{host.port}"
+        host.sessions.clear()
+
+
 def test_signed_out_and_foreign_pages_get_no_window(host):
     sent = Sent()
     asyncio.run(host._http(scope("session=nobody"), None, sent))
