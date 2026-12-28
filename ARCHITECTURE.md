@@ -84,6 +84,11 @@ uses plain SQL, as the website does, instead of importing the `lab4` package.
 column a choice. A subject column that is NOT NULL without a default is required for a new subject. Only the
 Recording key is hardcoded, so both the dev fixtures' and `lab4.tables`' subject columns work.
 
+`Schema.folders` holds the BioHPC folders the user may save to, from `lab4_ops.my_folders()`, or None on a server
+without it (before Lab4's migration 0006), where nothing is limited. `follow_folders` hands the list to the storage,
+whose three writes raise `PermissionError` outside it; the pages check the same list first to say why. The limit is this
+program's: it does not stop other programs, or this one signed out, from writing where the mount or ssh account can.
+
 `register` inserts ExptGroup, Subject and Session when their key is missing (checked first, since NOT NULL fires
 before `ON CONFLICT`), then Recording, in one transaction. `data_path` must be under `/biohpc`.
 

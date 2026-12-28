@@ -45,7 +45,8 @@ uv run studio   # or lab4
    - *Connection*: a mounted share (e.g. `X:\` showing `/biohpc`) or ssh (an alias or `user@host`, keys set up).
      With no mount root set, a single `/biohpc` mount found on this machine is used; with none, ssh to
      `lab-research`, the lab server alias pml_utilities uses. **Detect** lists mounts.
-   - *Destinations*: the folders Transfer offers.
+   - *Destinations*: the folders Transfer offers while signed out. Signed in to Lab4, it offers your Lab4 folders and
+     nothing can be saved outside them; an owner or superuser changes the list on the website (**User folders**).
    - *Pages*: the pages in the rail. Beta pages (Human slices) are incomplete and start off.
    - *Machines*: the computers Results catalogs (this one, lab machines, home computers). Each is reached as
      *this computer*, *mounted here* (a local folder showing one of its folders, e.g. `~/pml-w1` showing
