@@ -118,6 +118,15 @@ Opening a dataset needs the share mounted (ssh can only list) and the viewers se
 | `voltage-pf` | `mbo curate <path>` |
 | `masknmf-results`, `masknmf-run`, `roicat-tracking` | `masknmf view <path>` |
 
+## On the Lab4 website
+
+Runs the window for everyone signed in to Lab4, on a machine with `/biohpc` mounted. The environment needs
+`pml_utilities[server]`.
+
+```bash
+python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host <address the lab4 server can reach>
+```
+
 ## Files on disk
 
 Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
