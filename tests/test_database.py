@@ -525,6 +525,8 @@ def test_window_saves_only_to_the_users_folders(
 
     # signing in moves the destination to the default folder
     assert app.dest == "/biohpc/data4/flynn"
+    assert app.schema.staging == "/biohpc/data4/flynn/staging"
+    assert app.db.folders() == (app.schema.folders, app.schema.staging)
     assert [path for path, _ in app.destinations()] == [
         "/biohpc/data4/flynn",
         "/biohpc/data5/flynn",
@@ -554,4 +556,4 @@ def test_window_saves_only_to_the_users_folders(
     app.submit("refresh", app.db.schema)
     settle(app)
     app.page = "transfer"
-    assert any("no Lab4 folder yet" in p for p in app.problems())
+    assert any("you have no Lab4 folder" in p for p in app.problems())

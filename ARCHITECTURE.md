@@ -112,7 +112,8 @@ and `source` stay.
 `/biohpc` mounted. It passes the browser's Lab4 cookie to the site's `/api/v1/session` to learn who is asking, fetches
 that person's credentials the same way, and starts one window process per person; an open one closes within 30 s of
 signing out. `HostedApp` is `Lab4App` with Browse storage and Lab4 recordings only: Transfer reads files on the user's
-own computer, and the other pages start programs on it. It writes nowhere until the folder list is read.
+own computer, and the other pages start programs on it. It writes nowhere until the folder list is read, and reads the
+list and the staging folder again every 30 s.
 
 `/` is a page of tabs (`assets/tabs.html`): the window and one per viewer, each its own process and address. The page
 asks for the list every second. Hiding a tab unloads its page, and a canvas with no browser draws nothing. The window
@@ -121,10 +122,16 @@ starts with its user's id, and `Host` answers for it only to that user.
 
 `confine.py` starts each viewer under Landlock: it reads `/biohpc`, the environment and the system's libraries, and
 writes in the user's folders, its own home (`<state>/<user>/viewers`) and `/dev`. The credentials in `<state>/<user>`
-are closed to it. A viewer of a recording outside the user's folders runs with settings of its own
-(`viewers/.mbo_elsewhere`), whose save folder starts as `studio/` in the default folder. A folder added to the user's
-list reaches viewers opened after that. On kernels before 6.2 (lab-research runs 5.15) Landlock does not stop a direct
-`truncate(2)` of a file outside; opening one to write is stopped on every version.
+are closed to it. A folder added to the user's list reaches viewers opened after that. On kernels before 6.2
+(lab-research runs 5.15) Landlock does not stop a direct `truncate(2)` of a file outside; opening one to write is
+stopped on every version.
+
+`Host` sets the staging folder as mbo's save folder (`roi_folder` in `viewers/.mbo`) each time it opens a viewer, so a
+recording's work lands in `<staging>/<name>_<hash of its path>`, and notes that folder's recording in `staged.json`. A
+recording with work in an earlier staging folder keeps it. `staging.py` lists, keeps and deletes those folders in the
+window's process, which Landlock does not confine: it checks every path against the user's folders with links followed.
+A `.zarr` is compared and replaced whole, each copy is made beside its target and then renamed, and nothing changed in
+the last 10 s is touched. Two copies are the same when sizes match and modification times are within 1 s.
 
 pml_utilities draws the window (`CanvasWindow`) and carries it to the browser (`Gateway`); it is imported only here.
 

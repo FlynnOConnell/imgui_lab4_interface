@@ -149,7 +149,18 @@ the stack annotator for a Z-stack. A hidden tab keeps its program and draws noth
 only on the desktop. The dashboard and the annotator need pml_utilities newer than 4.1.1.
 
 Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kernel enforces this, so the machine needs
-Linux 5.13 or later. Work on a recording outside those folders is saved in `studio/` in the user's default folder.
+Linux 5.13 or later.
+
+ROIs, figures and pipeline runs are saved in the user's staging folder, `staging/` in their default folder until they
+pick another under Account on the website. The Staging page lists each recording with work in it.
+
+| button | effect |
+|--------|--------|
+| Keep | copies new and changed files to `<recording>_processed` beside the recording, or to the default folder when the recording is not in one of the user's folders |
+| Delete | deletes the staged copy; kept files stay |
+
+Viewers read staging first, then `<recording>_processed`. Deleting the staged copy of someone else's recording therefore
+hides its kept work from viewers. ROIs are saved as they are drawn unless the user turns autosave off.
 
 | option | default | limits |
 |--------|---------|--------|
@@ -173,6 +184,7 @@ Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
 | `launched.json` | programs the Studio started, for Processes |
 | `opened.json` | paths opened from Open data |
 | `jobs.json` | submitted processing jobs |
+| `staged.json` | on the website: each folder in staging and its recording |
 
 ## Development database
 

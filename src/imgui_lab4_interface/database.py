@@ -49,6 +49,7 @@ SELECT EXISTS (
     WHERE n.nspname = 'lab4_ops' AND p.proname = 'my_folders'
 )
 """
+QUERY_HAS_STAGING = QUERY_HAS_FOLDERS.replace("my_folders", "my_staging_folder")
 
 
 def secrets_path() -> Path:
@@ -114,6 +115,7 @@ class Schema:
         groups (list): (experimenter, collection_name) of every experiment group
         subjects (list): Every subject_id
         folders (list): BioHPC folders this user may save to, the default first; None when the server keeps no list
+        staging (str): Folder in one of those where the website's viewers save new work; None without folders
     """
 
     user: str
@@ -122,6 +124,7 @@ class Schema:
     groups: list
     subjects: list
     folders: Optional[list[str]] = None
+    staging: Optional[str] = None
 
     def columns(self, table: str) -> dict[str, Column]:
         return {c.name: c for c in self.tables.get(table, [])}
@@ -259,12 +262,7 @@ class Lab4Database:
                     )
                 )
             ]
-            folders = None
-            if conn.execute(QUERY_HAS_FOLDERS).fetchone()[0]:
-                folders = [
-                    row[0]
-                    for row in conn.execute("SELECT path FROM lab4_ops.my_folders()")
-                ]
+            folders, staging = self.read_folders(conn)
         return Schema(
             user=user,
             tables=tables,
@@ -272,7 +270,27 @@ class Lab4Database:
             groups=[tuple(g) for g in groups],
             subjects=subjects,
             folders=folders,
+            staging=staging,
         )
+
+    def read_folders(
+        self, conn: psycopg.Connection
+    ) -> tuple[Optional[list[str]], Optional[str]]:
+        """Schema.folders and Schema.staging."""
+        folders = staging = None
+        if conn.execute(QUERY_HAS_FOLDERS).fetchone()[0]:
+            folders = [
+                row[0] for row in conn.execute("SELECT path FROM lab4_ops.my_folders()")
+            ]
+        if conn.execute(QUERY_HAS_STAGING).fetchone()[0]:
+            query = "SELECT lab4_ops.my_staging_folder()"
+            staging = conn.execute(query).fetchone()[0]
+        return folders, staging
+
+    def folders(self) -> tuple[Optional[list[str]], Optional[str]]:
+        """The user's folders and staging folder as they are now."""
+        with self.connect() as conn:
+            return self.read_folders(conn)
 
     def insert(
         self,

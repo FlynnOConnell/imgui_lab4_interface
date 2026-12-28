@@ -57,15 +57,29 @@ from mbo_utilities.gui.studio_server import _stop_with
 from mbo_utilities.gui.window_server import CanvasWindow
 from rendercanvas.http import resources
 
-from imgui_lab4_interface import confine
-from imgui_lab4_interface.app import THEME, TITLE_WINDOW, Lab4App
-from imgui_lab4_interface.catalog import KINDS
-from imgui_lab4_interface.config import Settings
+from imgui_lab4_interface import confine, staging
+from imgui_lab4_interface.app import (
+    DIM,
+    ERROR,
+    OK,
+    PAGES,
+    THEME,
+    TITLE_WINDOW,
+    WARN,
+    Lab4App,
+    draw_wrapped,
+    format_time,
+    human_bytes,
+)
+from imgui_lab4_interface.catalog import KINDS, classify_local
+from imgui_lab4_interface.config import Settings, data_dir
+from imgui_lab4_interface.storage import MountedStorage, is_writable
 from imgui_lab4_interface.shortcut import DIR_ASSETS
 
 ROOT = "/biohpc"
 # pages that work without the user's own computer: Transfer reads local files, the rest start programs on it
-PAGES_HOSTED = ("recordings", "browse")
+PAGES_HOSTED = ("recordings", "browse", "staging")
+PAGE_STAGING = ("staging", fa.ICON_FA_BOX_ARCHIVE, "Staging")
 SIZE_FONT = 15.0
 SIZE_CANVAS = (1280, 800)
 FONTS = ("fonts/DroidSans.ttf", "fonts/Font_Awesome_6_Free-Solid-900.otf")
@@ -102,8 +116,10 @@ VIEWERS = {
 }
 # a .mesc holds several Z-stacks, so the user picks its unit
 KINDS_STACK = ("mesc", "tiff", "zarr")
-# work on a recording outside the user's folders is saved here, in their default folder
-FOLDER_ELSEWHERE = "studio"
+# the staging folder's name in the default folder, for a server that has none for the user
+FOLDER_STAGING = "staging"
+# the user's folders are read again after this
+SECONDS_FOLDERS = 30
 # libraries, drivers and their settings, which a viewer reads besides /biohpc and its Python
 FOLDERS_SYSTEM = ("/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/sys")
 
@@ -116,11 +132,16 @@ class HostedApp(Lab4App):
 
     hosted = True
     page_start = "recordings"
+    pages = (*PAGES, PAGE_STAGING)
 
     def __init__(self, mount_root: str, host: str):
         self.host = host
         # the .mesc whose Z-stacks are offered, and their list once it is read
         self.stacks: Optional[tuple[str, Future]] = None
+        self.items: list[staging.Item] = []
+        self.error_staging = ""
+        self.page_drawn = ""
+        self.time_folders = time.monotonic()
         super().__init__(
             settings=Settings(
                 backend="mounted",
@@ -134,6 +155,194 @@ class HostedApp(Lab4App):
     @property
     def folders(self) -> list[str]:
         return super().folders or []
+
+    @property
+    def folder_staging(self) -> Optional[str]:
+        """The /biohpc folder viewers save new work in; None without folders."""
+        chosen = self.schema.staging if self.schema is not None else None
+        if chosen and is_writable(self.folders, chosen):
+            return chosen
+        return f"{self.folders[0]}/{FOLDER_STAGING}" if self.folders else None
+
+    def poll(self) -> None:
+        """Also read the user's folders again now and then, and handle the Staging page's workers."""
+        now = time.monotonic()
+        if self.schema is not None and now - self.time_folders > SECONDS_FOLDERS:
+            self.time_folders = now
+            self.submit("folders", self.db.folders)
+        for name in ("folders", "staging", "staging_keep", "staging_delete"):
+            future = self.futures.get(name)
+            if future is None or not future.done():
+                continue
+            del self.futures[name]
+            error = future.exception()
+            if name == "folders":
+                if error is None and self.schema is not None:
+                    self.schema.folders, self.schema.staging = future.result()
+                    self.follow_folders()
+            elif name == "staging":
+                self.items = [] if error is not None else future.result()
+                self.error_staging = "" if error is None else str(error)
+            else:
+                self.failed = error is not None
+                doing = "keep" if name == "staging_keep" else "delete"
+                if error is not None:
+                    self.message = f"cannot {doing} it: {error}"
+                elif doing == "keep":
+                    self.message = f"copied to {future.result().target}"
+                else:
+                    self.message = f"deleted {future.result().folder}"
+                self.list_staging()
+        super().poll()
+
+    def list_staging(self) -> None:
+        self.submit(
+            "staging", staging.list_items, data_dir(), self.storage, self.folders
+        )
+
+    def draw_page(self, key: str) -> None:
+        if key == "staging" and self.page_drawn != key:
+            self.list_staging()
+        self.page_drawn = key
+        if key == "staging":
+            self.draw_staging()
+        else:
+            super().draw_page(key)
+
+    def draw_staging(self) -> None:
+        """The staging folder, then a row per recording with work in it."""
+        em = imgui.get_font_size()
+        if self.folder_staging is None:
+            draw_wrapped("Ask a Lab4 owner for a BioHPC folder to save in.", DIM)
+            return
+        listing = "staging" in self.futures
+        imgui.begin_disabled(listing)
+        if imgui.button(f"{fa.ICON_FA_ARROWS_ROTATE}##refresh_staging"):
+            self.list_staging()
+        imgui.end_disabled()
+        imgui.same_line()
+        imgui.align_text_to_frame_padding()
+        imgui.text(self.folder_staging)
+        if imgui.is_item_hovered():
+            idl.wrapped_tooltip(
+                "Viewers save here. Change the folder in Account on the Lab4 website; viewers opened after that use it."
+            )
+        if self.error_staging:
+            draw_wrapped(self.error_staging, ERROR)
+        busy = next(
+            (
+                text
+                for name, text in (
+                    ("staging_keep", "copying..."),
+                    ("staging_delete", "deleting..."),
+                )
+                if name in self.futures
+            ),
+            "",
+        )
+        if busy or (listing and not self.items):
+            imgui.text_disabled(busy or "listing...")
+        if not self.items:
+            return
+        flags = (
+            imgui.TableFlags_.row_bg
+            | imgui.TableFlags_.borders_inner_h
+            | imgui.TableFlags_.scroll_y
+            | imgui.TableFlags_.resizable
+        )
+        if not imgui.begin_table("##staging", 5, flags):
+            return
+        imgui.table_setup_scroll_freeze(0, 1)
+        fixed = imgui.TableColumnFlags_.width_fixed
+        imgui.table_setup_column("recording", imgui.TableColumnFlags_.width_stretch)
+        imgui.table_setup_column("size", fixed, 5 * em)
+        imgui.table_setup_column("saved", fixed, 8 * em)
+        imgui.table_setup_column("files to keep", fixed, 9 * em)
+        imgui.table_setup_column("##actions", fixed, 13 * em)
+        imgui.table_headers_row()
+        for item in self.items:
+            imgui.push_id(item.folder)
+            self.draw_item(item, bool(busy))
+            imgui.pop_id()
+        imgui.end_table()
+
+    def draw_item(self, item: staging.Item, busy: bool) -> None:
+        imgui.table_next_row()
+        imgui.table_next_column()
+        imgui.align_text_to_frame_padding()
+        imgui.text(item.recording.rpartition("/")[2])
+        if imgui.is_item_hovered():
+            idl.wrapped_tooltip(f"{item.recording}\nsaved in {item.folder}")
+        imgui.table_next_column()
+        imgui.text_disabled(human_bytes(item.size))
+        imgui.table_next_column()
+        imgui.text_disabled(format_time(item.modified))
+        imgui.table_next_column()
+        if item.kept:
+            imgui.text_colored(OK, "kept")
+        else:
+            counts = ((len(item.new), "new"), (len(item.changed), "changed"))
+            imgui.text_colored(
+                WARN, ", ".join(f"{n} {word}" for n, word in counts if n)
+            )
+        if imgui.is_item_hovered():
+            idl.wrapped_tooltip("\n".join([item.target, *item.new, *item.changed]))
+        imgui.table_next_column()
+        if imgui.small_button("Open"):
+            local = self.storage.local_path(item.recording)
+            try:
+                self.open_local(local, classify_local(local))
+            except OSError as e:
+                self.message, self.failed = str(e), True
+        imgui.same_line()
+        imgui.begin_disabled(busy or item.kept)
+        if imgui.small_button("Keep"):
+            self.confirm_keep(item)
+        imgui.end_disabled()
+        imgui.same_line()
+        imgui.begin_disabled(busy)
+        if imgui.small_button("Delete"):
+            self.confirm_delete(item)
+        imgui.end_disabled()
+
+    def confirm_keep(self, item: staging.Item) -> None:
+        lines = [f"from {item.folder}", f"to {item.target}"]
+        if item.new:
+            lines.append(f"{len(item.new)} new: {shorten(item.new)}")
+        if item.changed:
+            lines.append(f"{len(item.changed)} replaced: {shorten(item.changed)}")
+        if item.older:
+            lines.append(f"The copy being replaced is newer: {shorten(item.older)}")
+        self.confirm = {
+            "title": "Keep this work?",
+            "lines": lines,
+            "button": "Keep",
+            "run": self.submit,
+            "args": (
+                *("staging_keep", staging.keep),
+                *(item, self.storage, list(self.folders)),
+            ),
+        }
+
+    def confirm_delete(self, item: staging.Item) -> None:
+        lines = [f"{item.folder}, {human_bytes(item.size)}"]
+        if not item.kept:
+            files = [*item.new, *item.changed]
+            lines.append(f"{len(files)} not kept, lost for good: {shorten(files)}")
+        beside = staging.folder_beside(self.storage.local(item.recording))
+        if self.storage.local(item.target) != beside:
+            lines.append("Viewers then open the recording without this work.")
+        lines.append("Close the recording's tabs first: an open one can save again.")
+        self.confirm = {
+            "title": "Delete from staging?",
+            "lines": lines,
+            "button": "Delete",
+            "run": self.submit,
+            "args": (
+                *("staging_delete", staging.delete),
+                *(item, data_dir(), self.storage, list(self.folders)),
+            ),
+        }
 
     def follow_folders(self) -> None:
         """Also make the default folder the first time, and show it in Browse storage."""
@@ -223,6 +432,7 @@ class HostedApp(Lab4App):
                     "path": str(local),
                     "unit": unit,
                     "folders": self.folders,
+                    "staging_folder": self.folder_staging,
                 }
             ).encode(),
             headers={SESSION_KEY_HEADER: os.environ[SESSION_KEY_ENV]},
@@ -253,6 +463,12 @@ class HostedApp(Lab4App):
     def close(self) -> None:
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.executor_long.shutdown(wait=False, cancel_futures=True)
+
+
+def shorten(names: list[str]) -> str:
+    """The first three names, and how many more there are."""
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return ", ".join(names[:3]) + more
 
 
 def style_window() -> None:
@@ -425,6 +641,7 @@ class Host(Gateway):
         path: str,
         unit: Optional[str],
         folders: list[str],
+        staging_folder: Optional[str] = None,
     ) -> Viewer:
         """
         Start a viewer on path for user, or return the one already on it.
@@ -435,6 +652,7 @@ class Host(Gateway):
             path (str): Local path below mount_root
             unit (str): Unit of a .mesc, else its first
             folders (list[str]): /biohpc folders the user can write in
+            staging_folder (str): /biohpc folder in one of those where the viewer saves new work
         """
         unit = unit or ""
         root = Path(self.mount_root).resolve(strict=True)
@@ -462,9 +680,9 @@ class Host(Gateway):
         home = self.dir_state / user / "viewers"
         (home / "tmp").mkdir(mode=0o700, parents=True, exist_ok=True)
         settings = home / ".mbo"
-        if writable and not any(local.is_relative_to(p) for p in writable):
-            settings = home / ".mbo_elsewhere"
-            self.save_elsewhere(settings, writable[0] / FOLDER_ELSEWHERE)
+        self.save_in_staging(
+            self.dir_state / user, settings, local, staging_folder, writable
+        )
         name = f"{user}-{secrets.token_hex(4)}"
         port, key = _free_port(), os.urandom(24).hex()
         command = [
@@ -488,12 +706,47 @@ class Host(Gateway):
         self.sessions[name] = session
         return session
 
-    def save_elsewhere(self, settings: Path, folder: Path) -> None:
-        """Make folder the save folder in new mbo settings; settings that exist hold the user's own choice."""
+    def save_in_staging(
+        self,
+        state: Path,
+        settings: Path,
+        recording: Path,
+        folder: Optional[str],
+        writable: list[Path],
+    ) -> None:
+        """
+        Make folder the save folder in the user's mbo settings, and record the item recording gets in it; a recording
+        with work in an earlier staging folder goes on there. A folder outside writable raises PermissionError.
+        """
+        root = Path(self.mount_root).resolve()
+        chosen = ""
+        if folder and writable:
+            local = (root / folder.removeprefix(ROOT).lstrip("/")).resolve()
+            if not staging.is_inside(local, writable):
+                raise PermissionError(f"{folder} is not in one of your Lab4 folders")
+            local.mkdir(parents=True, exist_ok=True)
+            storage = MountedStorage(str(root), ROOT)
+            opened = f"{ROOT}/{recording.relative_to(root)}"
+            item = staging.item_folder(recording, local).relative_to(root)
+            item = staging.folder_for(
+                opened, f"{ROOT}/{item}", state, storage, writable
+            )
+            staging.record_item(state, item, opened)
+            chosen = str(storage.local(item).parent)
         path = settings / "settings" / "preferences.json"
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"options": {"roi_folder": str(folder)}}))
+        preferences = {}
+        if path.exists():
+            try:
+                preferences = json.loads(path.read_text())
+            except json.JSONDecodeError:
+                # a viewer stopped while it wrote them; mbo starts them over too
+                pass
+        options = preferences.setdefault("options", {})
+        options["roi_folder"] = chosen
+        # a closed tab would lose ROIs that were not saved
+        options.setdefault("roi_autosave", True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(preferences, indent=2))
 
     def start(self, caller: Caller, credentials: dict) -> Session:
         """Start the caller's window process; the watcher marks it ready once it listens."""

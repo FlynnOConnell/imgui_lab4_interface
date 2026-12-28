@@ -144,6 +144,9 @@ NAMES_LONG = (
     "files_index",
     "download",
     "read_data",
+    "staging",
+    "staging_keep",
+    "staging_delete",
 )
 COLORS_RUN = {"done": OK, "completed": OK, "failed": ERROR, "running": ACCENT}
 NAMES_REACH = {"local": "This computer", "mounted": "Mounted here", "ssh": "SSH"}
@@ -479,10 +482,12 @@ class Lab4App:
     Attributes:
         hosted (bool): Whether the window is drawn in a browser on the Lab4 website (hosted.HostedApp)
         page_start (str): The page shown first, and the one Esc goes back to
+        pages (tuple): Every page the rail can show, as PAGES
     """
 
     hosted = False
     page_start = "home"
+    pages = PAGES
 
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or Settings.load()
@@ -2488,7 +2493,7 @@ class Lab4App:
         width = imgui.get_content_region_avail().x
         imgui.push_style_var(imgui.StyleVar_.button_text_align, imgui.ImVec2(0.0, 0.5))
         imgui.push_style_var(imgui.StyleVar_.frame_rounding, 5.0)
-        for key, icon, name in PAGES:
+        for key, icon, name in self.pages:
             if not self.shows(key):
                 continue
             lit = key == self.page
@@ -2529,12 +2534,15 @@ class Lab4App:
     def draw_content(self) -> None:
         """Page title, then the page."""
         em = imgui.get_font_size()
-        key, icon, name = next(page for page in PAGES if page[0] == self.page)
+        key, icon, name = next(page for page in self.pages if page[0] == self.page)
         imgui.push_font(None, 1.35 * em)
         imgui.text_colored(ACCENT, f"{icon}  {name}")
         imgui.pop_font()
         imgui.separator()
         imgui.dummy(imgui.ImVec2(0, 0.4 * em))
+        self.draw_page(key)
+
+    def draw_page(self, key: str) -> None:
         if key == "home":
             self.draw_home()
         elif key == "transfer":
