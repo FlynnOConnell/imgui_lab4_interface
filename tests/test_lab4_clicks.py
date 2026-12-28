@@ -30,6 +30,8 @@ def lab4_clicks(tmp: Path) -> dict:
             app.picked_lab4["recording"]["device_name"] if app.picked_lab4 else None
         )
         ctx.yield_(5)
+        while "lab4_sidecar" in app.futures:
+            ctx.yield_()
         seen["sidecar"] = app.sidecar_lab4
         seen["rewrite offered"] = ctx.item_exists(
             "**/Save also rewrites rec.h5.lab4.json"
