@@ -106,6 +106,16 @@ Save rewrites the sidecar beside `data_path`, when there is one and the path is 
 database transaction has landed: `{**sidecar, **Recording.sidecar()}`, with the old sidecar's `extra`, so `extra`
 and `source` stay.
 
+## On the Lab4 website
+
+`hosted.py` shows the window at `/studio-live/`, which the site's PML Studio page frames. `Host` runs on the machine with
+`/biohpc` mounted. It passes the browser's Lab4 cookie to the site's `/api/v1/session` to learn who is asking, fetches
+that person's credentials the same way, and starts one window process per person; an open one closes within 30 s of
+signing out. `HostedApp` is `Lab4App` with Browse storage and Lab4 recordings only: Transfer reads files on the user's
+own computer, and the other pages start programs on it. It writes nowhere until the folder list is read.
+
+pml_utilities draws the window (`CanvasWindow`) and carries it to the browser (`Gateway`); it is imported only here.
+
 ## Catalog
 
 `Catalog.scan(storage, root)` takes one `Storage.walk` (`os.scandir`, or one `find -printf` over ssh), reads only

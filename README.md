@@ -6,7 +6,7 @@ metadata, register recordings in the Lab4 database, and watch the CPU, memory, G
 
 <p align="center">
   <a href="docs/screenshots/transfer.png"><img src="docs/screenshots/transfer.png" width="32%" alt="Transfer: two sources, a new BioHPC folder and the recording's Lab4 metadata"></a>
-  <a href="docs/screenshots/browse.png"><img src="docs/screenshots/browse.png" width="32%" alt="Browse storage: a session folder on BioHPC with its datasets and a .mesc's sidecar"></a>
+  <a href="docs/screenshots/browse.png"><img src="docs/screenshots/browse.png" width="32%" alt="Browse storage: a session folder on BioHPC with its datasets and a .mesc's metadata"></a>
   <a href="docs/screenshots/results.png"><img src="docs/screenshots/results.png" width="32%" alt="Results: each recording's units with their runs and result files across machines"></a>
 </p>
 <p align="center">
@@ -40,7 +40,7 @@ uv run studio   # or lab4
    `.mesc` trace dashboard) or one viewer for everything. The last five paths are under **Recent**.
 1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
    Lab4 workspace and save them as `~/.lab4/secrets.json` (or set `LAB4_SECRETS_PATH`). Transfers, Browse, Results
-   and sidecars work without it.
+   and metadata files work without it.
 2. **Settings.** **Save** writes them to `~/.imgui_lab4_interface/settings.json`.
    - *Connection*: a mounted share (e.g. `X:\` showing `/biohpc`) or ssh (an alias or `user@host`, keys set up).
      With no mount root set, a single `/biohpc` mount found on this machine is used; with none, ssh to
@@ -75,15 +75,15 @@ uv run studio   # or lab4
    **Send** copies each source with `<name>.lab4.json` beside it. With processing on, it then checks each `.mesc`
    landed whole and submits one SLURM job per unit. Results go to `masknmf_asap7/<unit>_detrend_<time>/` beside the
    `.mesc`. **Check** gets job states from `sacct`.
-4. **Browse storage.** List BioHPC folders and see which items have metadata. Select one to attach a sidecar.
+4. **Browse storage.** List BioHPC folders and see which items have metadata. Select one to attach metadata.
    **Scan** catalogs a folder and everything under it. Double-click a folder to enter it, or a dataset to open it.
    Select an `.h5` (from `lab4.convert`) to **Register in Lab4**; new experiment groups, subjects and sessions are
    added in the same transaction. A database icon marks files that are a Lab4 recording's data; **Show in Lab4**
-   opens one. **Load into the form** fills the metadata form from the selected item's sidecar.
+   opens one. **Load into the form** fills the metadata form from the selected item's metadata.
 5. **Lab4 recordings.** Every recording in Lab4, filterable. Pick one to edit its label, weight and data path, its
    session's notes, and its subject's columns, or add an injection (where the server has the Injection table). **Save to Lab4** lists the changes and asks first.
    The key (experimenter, group, subject, session start, device) cannot change here: other rows point at it, and lab
-   members cannot delete. With a sidecar beside the data, Save can rewrite it with the saved values, keeping its
+   members cannot delete. With a metadata file beside the data, Save can rewrite it with the saved values, keeping its
    extra fields. **Refresh** keeps unsaved edits and takes what others changed elsewhere. Double-click a recording,
    or **Show in Browse**, to list its folder; **Use in the metadata form** copies it to Transfer's and Browse's form.
 6. **Results.** One row per recording and unit, with its frame rate, frames, indicator, the masknmf and vnoiser
@@ -117,6 +117,15 @@ Opening a dataset needs the share mounted (ssh can only list) and the viewers se
 | `tiff`, `tiff-series`, `zarr`, `mesc`, `hdf5`, `suite2p-plane`, `suite2p-run` | `mbo <path>` |
 | `voltage-pf` | `mbo curate <path>` |
 | `masknmf-results`, `masknmf-run`, `roicat-tracking` | `masknmf view <path>` |
+
+## On the Lab4 website
+
+Runs the window for everyone signed in to Lab4, on a machine with `/biohpc` mounted. The environment needs
+`pml_utilities[server]`.
+
+```bash
+python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host <address the lab4 server can reach>
+```
 
 ## Files on disk
 
@@ -160,9 +169,9 @@ Nothing is deleted, moved or renamed on BioHPC. Every action that writes data or
 
 | action | writes | asks with |
 |--------|--------|-----------|
-| Transfer: Send | the sources and sidecars, then any processing jobs; with overwrite on, replaces what is there | Send to BioHPC? |
+| Transfer: Send | the sources and their metadata files, then any processing jobs; with overwrite on, replaces what is there | Send to BioHPC? |
 | Browse: Attach metadata | `<name>.lab4.json` | Attach metadata? |
-| Lab4 recordings: Save to Lab4 | the recording's, session's and subject's columns outside the key, then, if ticked, the sidecar beside its data | Save to Lab4? |
+| Lab4 recordings: Save to Lab4 | the recording's, session's and subject's columns outside the key, then, if ticked, the metadata file beside its data | Save to Lab4? |
 | Lab4 recordings: Add injection | an Injection row | Add to Lab4? |
 | Human slices: open a file over ssh | a copy in `cache/` | Copy to this machine? |
 | Human slices: Read images and ephys over ssh | copies in `cache/` | Copy to this machine? |

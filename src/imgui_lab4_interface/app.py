@@ -156,48 +156,48 @@ HINT_MOUNT = (
 
 # rail pages: key, icon, name, subtitle
 PAGES = (
-    ("home", fa.ICON_FA_HOUSE, "Overview", "open data, programs and links"),
+    ("home", fa.ICON_FA_HOUSE, "Overview", ""),
     (
         "transfer",
         fa.ICON_FA_CLOUD_ARROW_UP,
         "Transfer",
-        "copy data to BioHPC with its metadata",
+        "",
     ),
     (
         "browse",
         fa.ICON_FA_SITEMAP,
         "Browse storage",
-        "browse BioHPC, open datasets, add metadata",
+        "",
     ),
     (
         "recordings",
         fa.ICON_FA_DATABASE,
         "Lab4 recordings",
-        "the recordings in Lab4: edit their details and find their data",
+        "",
     ),
     (
         "results",
         fa.ICON_FA_CHART_LINE,
         "Results",
-        "each recording's units, with the runs and results on every machine",
+        "",
     ),
     (
         "processes",
         fa.ICON_FA_LIST_CHECK,
         "Processes",
-        "this computer's CPU, memory and GPUs, and the programs using them",
+        "",
     ),
     (
         "slices",
         fa.ICON_FA_TABLE,
         "Human slices",
-        "track human slices from collection to assay (demo data)",
+        "demo data",
     ),
     (
         "settings",
         fa.ICON_FA_GEAR,
         "Settings",
-        "connection, destinations, viewers and processing",
+        "",
     ),
 )
 # pages always in the rail, and pages that are off until turned on in Settings > Pages
@@ -396,6 +396,11 @@ def summarize(kinds: dict) -> str:
     )
 
 
+def summarize_kinds(kinds: dict) -> str:
+    """Counts of catalog kinds in words, e.g. "3 tiff, 1 masknmf run"."""
+    return summarize({kind.replace("-", " "): n for kind, n in kinds.items()})
+
+
 def format_time(timestamp: float) -> str:
     return (
         datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
@@ -503,7 +508,16 @@ def kind_of(path: str) -> tuple[str, bool, Optional[str]]:
 
 
 class Lab4App:
-    """The window's state. Settings are read from the data folder when not given."""
+    """
+    The window's state. Settings are read from the data folder when not given.
+
+    Attributes:
+        hosted (bool): Whether the window is drawn in a browser on the Lab4 website (hosted.HostedApp)
+        page_start (str): The page shown first, and the one Esc goes back to
+    """
+
+    hosted = False
+    page_start = "home"
 
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or Settings.load()
@@ -535,7 +549,7 @@ class Lab4App:
         self.mounts: Optional[list[Mount]] = None
         # whether the first mount detection has run; only it falls back to ssh
         self.detected = False
-        self.page = "home"
+        self.page = self.page_start
         # None while checking, "" when reachable, else the error
         self.status: Optional[str] = None
         # footer message, and whether it is an error
@@ -1813,9 +1827,9 @@ class Lab4App:
             elif name == "lab4_rewrite":
                 self.failed = error is not None
                 self.message = (
-                    "saved to Lab4 and rewrote the sidecar"
+                    "saved to Lab4 and the metadata file"
                     if error is None
-                    else f"saved to Lab4, but rewriting the sidecar failed: {error}"
+                    else f"saved to Lab4, but not to the metadata file: {error}"
                 )
                 if self.picked_lab4 is not None:
                     self.submit(
@@ -2156,7 +2170,7 @@ class Lab4App:
             if not self.selected:
                 found.append("select a file or folder")
             elif self.selected.endswith(SIDECAR_SUFFIX):
-                found.append("that is already a sidecar")
+                found.append("that is a metadata file")
             found += self.folder_problems(self.path_browse)
             found += self.recording.problems()
         elif self.page == "recordings":
@@ -2262,7 +2276,7 @@ class Lab4App:
                 f"on {self.storage.label}. {self.selected} is not changed.",
             ]
             if f"{self.selected}{SIDECAR_SUFFIX}" in {e.name for e in self.entries}:
-                lines.append("The existing sidecar is replaced.")
+                lines.append("The existing metadata file is replaced.")
             self.confirm = {
                 "title": "Attach metadata?",
                 "lines": lines,
@@ -2311,8 +2325,10 @@ class Lab4App:
         """Name, version, user and storage status."""
         em = imgui.get_font_size()
         imgui.dummy(imgui.ImVec2(0, 0.2 * em))
-        hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
-        imgui.same_line(0, 0.5 * em)
+        if not self.hosted:
+            # hello_imgui loads images only into a window of its own
+            hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
+            imgui.same_line(0, 0.5 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
         imgui.push_font(None, 1.5 * em)
         imgui.text_colored(ACCENT, "Studio")
@@ -2382,7 +2398,6 @@ class Lab4App:
                 f"{lab}\n{self.storage.label}"
                 + (f": {self.status}" if self.status else "")
             )
-        draw_wrapped("Open, move and process PML data", DIM)
 
     def draw_body(self) -> None:
         """The rail and current page, and the sign-in popup. Esc goes back to Overview, once no slice cell is outlined."""
@@ -2394,7 +2409,7 @@ class Lab4App:
             and not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
             and not outlined
         ):
-            self.page = "home"
+            self.page = self.page_start
         em = imgui.get_font_size()
         avail = imgui.get_content_region_avail()
         dl = imgui.get_window_draw_list()
@@ -2524,8 +2539,6 @@ class Lab4App:
             ):
                 self.page = key
             imgui.pop_style_color(4)
-            if imgui.is_item_hovered():
-                idl.wrapped_tooltip(f"{name}: {hint}")
         recent = [p for p in self.store.recent() if p][:6]
         if recent:
             imgui.dummy(imgui.ImVec2(0, 0.8 * em))
@@ -2555,7 +2568,8 @@ class Lab4App:
         imgui.push_font(None, 1.35 * em)
         imgui.text_colored(ACCENT, f"{icon}  {name}")
         imgui.pop_font()
-        draw_wrapped(hint, DIM)
+        if hint:
+            draw_wrapped(hint, DIM)
         imgui.separator()
         imgui.dummy(imgui.ImVec2(0, 0.4 * em))
         if key == "home":
@@ -3009,7 +3023,7 @@ class Lab4App:
 
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         self.step(3, "Metadata", f"saved as <name>{SIDECAR_SUFFIX} beside each source")
-        _, self.attach = imgui.checkbox("Attach a metadata sidecar", self.attach)
+        _, self.attach = imgui.checkbox("Attach metadata", self.attach)
         if self.attach:
             self.draw_recording()
         _, self.overwrite = imgui.checkbox("Overwrite existing files", self.overwrite)
@@ -3366,7 +3380,7 @@ class Lab4App:
                     )
                 imgui.end_table()
 
-        self.subsection("Extra fields", "extra key/value pairs, sidecar only")
+        self.subsection("Extra fields", "saved in the metadata file, not in Lab4")
         remove = None
         for i, pair in enumerate(rec.extra):
             if imgui.small_button(f"{fa.ICON_FA_XMARK}##extra_{i}"):
@@ -3384,7 +3398,7 @@ class Lab4App:
 
         imgui.dummy(imgui.ImVec2(0, 0.3 * em))
         if not imgui.tree_node(
-            f"{fa.ICON_FA_FILE_CODE}  sidecar preview: {rec.label()}{SIDECAR_SUFFIX}###sidecar_preview"
+            f"{fa.ICON_FA_FILE_CODE}  {rec.label()}{SIDECAR_SUFFIX}###sidecar_preview"
         ):
             return
         text = json.dumps(rec.sidecar(user=self.user), indent=2)
@@ -3434,14 +3448,12 @@ class Lab4App:
                 ACCENT,
                 f"scanning {self.path_browse}... {self.count_scanned} items listed",
             )
-        elif scan is None:
-            imgui.text_disabled("not scanned yet")
-        else:
+        elif scan is not None:
             kinds = summary["kinds"] if summary else {}
             below = (
-                f"{sum(kinds.values())} datasets below: {summarize(kinds)}"
+                f"{sum(kinds.values())} datasets: {summarize_kinds(kinds)}"
                 if kinds
-                else "no datasets below"
+                else "no datasets"
             )
             size = (
                 f" · {human_bytes(summary['size'])} in {summary['n_files']} files"
@@ -3464,14 +3476,15 @@ class Lab4App:
             | imgui.TableFlags_.resizable
         )
         height = max(8 * em, imgui.get_content_region_avail().y - 12 * em)
-        if imgui.begin_table("##entries", 5, flags, imgui.ImVec2(0, height)):
+        if imgui.begin_table("##entries", 4, flags, imgui.ImVec2(0, height)):
             imgui.table_setup_scroll_freeze(0, 1)
             imgui.table_setup_column("name", imgui.TableColumnFlags_.width_stretch, 2.0)
+            # only a scan finds datasets
             imgui.table_setup_column(
-                "kind", imgui.TableColumnFlags_.width_fixed, 8 * em
-            )
-            imgui.table_setup_column(
-                "holds", imgui.TableColumnFlags_.width_stretch, 1.5
+                "datasets",
+                imgui.TableColumnFlags_.width_stretch
+                | (0 if items else imgui.TableColumnFlags_.disabled),
+                1.5,
             )
             imgui.table_setup_column(
                 "size", imgui.TableColumnFlags_.width_fixed, 5 * em
@@ -3507,12 +3520,13 @@ class Lab4App:
                     elif kind is not None:
                         self.open_dataset(path=path, kind=kind)
                 imgui.table_next_column()
-                imgui.text_colored(KEY, kind or "")
-                imgui.table_next_column()
-                if kind is not None and item.get("detail"):
-                    imgui.text_disabled(item["detail"])
+                if kind is not None:
+                    imgui.text_colored(KEY, kind.replace("-", " "))
+                    if item.get("detail"):
+                        imgui.same_line()
+                        imgui.text_disabled(item["detail"])
                 elif entry.is_dir and item.get("kinds"):
-                    imgui.text_disabled(summarize(item["kinds"]))
+                    imgui.text_disabled(summarize_kinds(item["kinds"]))
                 imgui.table_next_column()
                 size = item.get("size", 0 if entry.is_dir else entry.size)
                 imgui.text_disabled(human_bytes(size) if size else "")
@@ -3523,7 +3537,7 @@ class Lab4App:
                 if f"{entry.name}{SIDECAR_SUFFIX}" in names:
                     imgui.text_colored(OK, fa.ICON_FA_TAGS)
                     if imgui.is_item_hovered():
-                        idl.wrapped_tooltip("has a sidecar")
+                        idl.wrapped_tooltip("has metadata")
                     if registered is not None:
                         imgui.same_line()
                 if registered is not None:
@@ -3533,25 +3547,21 @@ class Lab4App:
                             f"in Lab4: {registered['subject_id']}, {lab4.text_of(registered['session_datetime'])}, {registered['device_name']}"
                         )
             imgui.end_table()
-        imgui.text_disabled("double-click to open a folder or dataset")
 
         if self.selected:
             item = items.get(self.selected, {})
-            imgui.text_colored(ACCENT, f"{fa.ICON_FA_TAGS}  {self.selected}")
             path = f"{self.path_browse.rstrip('/')}/{self.selected}"
+            is_file = not any(e.is_dir for e in self.entries if e.name == self.selected)
+            has_lab4 = path in self.registered or (is_recording_data(path) and is_file)
             if path in self.registered:
-                imgui.same_line()
                 if imgui.small_button(f"{fa.ICON_FA_DATABASE}  Show in Lab4"):
                     self.show_in_lab4(path)
                 if imgui.is_item_hovered():
                     idl.wrapped_tooltip(
                         "this file is a Lab4 recording's data; edit its details on Lab4 recordings"
                     )
-            elif is_recording_data(path) and not any(
-                e.is_dir for e in self.entries if e.name == self.selected
-            ):
+            elif has_lab4:
                 blockers = self.register_problems(path)
-                imgui.same_line()
                 imgui.begin_disabled(bool(blockers))
                 if imgui.small_button(f"{fa.ICON_FA_DATABASE}  Register in Lab4"):
                     self.register(path)
@@ -3564,7 +3574,8 @@ class Lab4App:
                     )
             if item.get("kind"):
                 tool, _, description = KINDS[item["kind"]]
-                imgui.same_line()
+                if has_lab4:
+                    imgui.same_line()
                 if imgui.small_button(f"{fa.ICON_FA_EYE}  Open in {tool}"):
                     self.open_dataset(
                         path=f"{self.path_browse.rstrip('/')}/{self.selected}",
@@ -3581,7 +3592,7 @@ class Lab4App:
                     self.load_sidecar()
                 if imgui.is_item_hovered():
                     idl.wrapped_tooltip(
-                        "fill the metadata form below from this sidecar, e.g. to register the recording or attach it elsewhere"
+                        "fill the metadata form below with these values, e.g. to register the recording or attach them elsewhere"
                     )
                 imgui.push_style_color(imgui.Col_.text, CODE)
                 imgui.input_text_multiline(
@@ -3591,8 +3602,6 @@ class Lab4App:
                     imgui.InputTextFlags_.read_only,
                 )
                 imgui.pop_style_color()
-            else:
-                draw_wrapped("no sidecar yet", DIM)
         imgui.dummy(imgui.ImVec2(0, 0.4 * em))
         if imgui.collapsing_header(
             f"{fa.ICON_FA_TAGS}  Metadata: {self.recording.label()}###browse_metadata"
@@ -3797,15 +3806,10 @@ class Lab4App:
             + SIDECAR_SUFFIX
         )
         imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
-        if "lab4_sidecar" in self.futures:
-            imgui.text_disabled(f"looking for {name}...")
-        elif self.error_sidecar_lab4:
+        if self.error_sidecar_lab4:
             draw_wrapped(f"cannot read {name}: {self.error_sidecar_lab4}", WARN)
         elif self.sidecar_lab4 is None:
-            draw_wrapped(
-                f"no {name} beside the data; Attach metadata in Browse storage writes one",
-                DIM,
-            )
+            return
         elif self.moves_data():
             draw_wrapped(f"the data path changes, so {name} is left as it is", DIM)
         elif not is_writable(self.folders, self.picked_lab4["recording"]["data_path"]):
@@ -5258,10 +5262,16 @@ class Lab4App:
         label = self.label_action()
         spacing = imgui.get_style().item_spacing.x
         padding = 2 * imgui.get_style().frame_padding.x + 1.5 * em
-        text_out = f"{fa.ICON_FA_POWER_OFF}  Sign out of Lab4"
+        # the website signs a hosted window in and out, and closes it
+        text_out = (
+            f"{fa.ICON_FA_POWER_OFF}  Sign out of Lab4"
+            if self.schema is not None and not self.hosted
+            else None
+        )
+        text_quit = None if self.hosted else "Quit"
         widths = [
             imgui.calc_text_size(t).x + padding
-            for t in [text_out if self.schema is not None else None, "Quit", label]
+            for t in [text_out, text_quit, label]
             if t
         ]
         height = 1.7 * em
@@ -5271,7 +5281,7 @@ class Lab4App:
         imgui.table_setup_column(
             "##buttons",
             imgui.TableColumnFlags_.width_fixed,
-            sum(widths) + spacing * (len(widths) - 1),
+            sum(widths) + spacing * max(0, len(widths) - 1),
         )
         imgui.table_next_row()
         imgui.table_next_column()
@@ -5304,17 +5314,18 @@ class Lab4App:
             )
         imgui.table_next_column()
         idl.push_button_style(dialog.theme, primary=False)
-        if self.schema is not None:
+        if text_out is not None:
             if imgui.button(text_out, imgui.ImVec2(widths[0], height)):
                 self.sign_out()
             imgui.same_line()
-        if imgui.button(
-            "Quit", imgui.ImVec2(widths[1 if self.schema is not None else 0], height)
-        ):
-            dialog.cancel()
+        if text_quit is not None:
+            if imgui.button(
+                text_quit, imgui.ImVec2(widths[0 if text_out is None else 1], height)
+            ):
+                dialog.cancel()
+            imgui.same_line()
         idl.pop_button_style()
         if label is not None:
-            imgui.same_line()
             imgui.push_style_color(imgui.Col_.button, COLORS_GO[0])
             imgui.push_style_color(imgui.Col_.button_hovered, COLORS_GO[1])
             imgui.push_style_color(imgui.Col_.button_active, COLORS_GO[2])
