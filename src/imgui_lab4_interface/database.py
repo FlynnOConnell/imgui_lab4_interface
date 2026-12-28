@@ -42,6 +42,14 @@ LEFT JOIN pg_class rt ON rt.oid = c.confrelid
 WHERE n.nspname = %s AND c.contype IN ('p', 'f') AND t.relname = ANY(%s)
 """
 
+# servers before Lab4's migration 0006 have no folder lists
+QUERY_HAS_FOLDERS = """
+SELECT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'lab4_ops' AND p.proname = 'my_folders'
+)
+"""
+
 
 def secrets_path() -> Path:
     """``LAB4_SECRETS_PATH`` when set, else ``~/.lab4/secrets.json``, as the lab4 package reads it."""
@@ -105,6 +113,7 @@ class Schema:
         choices (dict): column -> allowed values from its lookup table
         groups (list): (experimenter, collection_name) of every experiment group
         subjects (list): Every subject_id
+        folders (list): BioHPC folders this user may save to, the default first; None when the server keeps no list
     """
 
     user: str
@@ -112,6 +121,7 @@ class Schema:
     choices: dict
     groups: list
     subjects: list
+    folders: Optional[list[str]] = None
 
     def columns(self, table: str) -> dict[str, Column]:
         return {c.name: c for c in self.tables.get(table, [])}
@@ -249,12 +259,19 @@ class Lab4Database:
                     )
                 )
             ]
+            folders = None
+            if conn.execute(QUERY_HAS_FOLDERS).fetchone()[0]:
+                folders = [
+                    row[0]
+                    for row in conn.execute("SELECT path FROM lab4_ops.my_folders()")
+                ]
         return Schema(
             user=user,
             tables=tables,
             choices=choices,
             groups=[tuple(g) for g in groups],
             subjects=subjects,
+            folders=folders,
         )
 
     def insert(
