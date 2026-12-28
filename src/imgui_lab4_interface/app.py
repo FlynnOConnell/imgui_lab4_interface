@@ -74,6 +74,7 @@ from imgui_lab4_interface.storage import (
     destination_state,
     download,
     find_mounts,
+    is_writable,
     open_machine,
     open_storage,
     write_text,
@@ -734,11 +735,43 @@ class Lab4App:
             return
         self.submit("sign_in", self.db.schema)
 
+    @property
+    def folders(self) -> Optional[list[str]]:
+        """The BioHPC folders this user may save to; None when signed out or the server keeps no list."""
+        return None if self.schema is None else self.schema.folders
+
+    def destinations(self) -> list:
+        """[path, description] of the folders Transfer offers: the user's Lab4 folders, else those in Settings."""
+        if self.folders is None:
+            return self.settings.destinations
+        return [
+            [path, "your default Lab4 folder" if i == 0 else "your Lab4 folder"]
+            for i, path in enumerate(self.folders)
+        ]
+
+    def follow_folders(self) -> None:
+        """Limit writes to the user's folders, and move a destination outside them to the default."""
+        self.storage.folders = self.folders
+        if self.folders and not is_writable(self.folders, self.destination()):
+            self.dest = self.folders[0]
+
+    def folder_problems(self, path: str) -> list[str]:
+        """Why path cannot be written."""
+        if is_writable(self.folders, path):
+            return []
+        if not self.folders:
+            return [
+                "you have no Lab4 folder yet; sign in to the Lab4 website once to get one, "
+                "or ask an owner or superuser"
+            ]
+        return [f"{path} is not in one of your folders: {', '.join(self.folders)}"]
+
     def sign_out(self) -> None:
         """Drop the Lab4 connection. Transfers and sidecars keep working; registering and editing Lab4 do not."""
         self.user = "offline"
         self.db = None
         self.schema = None
+        self.follow_folders()
         self.lab4, self.registered, self.picked_lab4 = {}, {}, None
         self.message = ""
 
@@ -880,9 +913,14 @@ class Lab4App:
         """
         Path and new text of the picked recording's sidecar, when a save rewrites it: it keeps the sidecar's other
         fields, such as extra and source, and takes the edited ones. None when there is no sidecar, the data path
-        changes, or rewriting is off.
+        changes, rewriting is off, or the data is outside the user's folders.
         """
-        if self.sidecar_lab4 is None or not self.rewrite_sidecar or self.moves_data():
+        if (
+            self.sidecar_lab4 is None
+            or not self.rewrite_sidecar
+            or self.moves_data()
+            or not is_writable(self.folders, self.picked_lab4["recording"]["data_path"])
+        ):
             return None
         rec = self.recording_lab4()
         rec.extra = [[k, str(v)] for k, v in self.sidecar_lab4.get("extra", {}).items()]
@@ -978,6 +1016,7 @@ class Lab4App:
     def connect(self) -> None:
         """Rebuild storage from settings, check it, and relist the browse folder."""
         self.storage = open_storage(self.settings)
+        self.follow_folders()
         self.status = None
         self.submit("check", self.storage.check)
         self.browse(path=self.path_browse)
@@ -1728,6 +1767,7 @@ class Lab4App:
                 if error is None:
                     self.schema = future.result()
                     self.user = self.schema.user
+                    self.follow_folders()
                     self.show_sign_in = False
                     self.load_lab4()
                 else:
@@ -1735,6 +1775,7 @@ class Lab4App:
                     self.error_login = f"sign-in failed: {error}"
             elif name == "refresh" and error is None:
                 self.schema = future.result()
+                self.follow_folders()
                 self.look_up_subject()
                 self.load_lab4()
             elif name == "lab4_rows":
@@ -2077,8 +2118,7 @@ class Lab4App:
             else ""
         )
         self.list_picker(
-            start
-            or (self.settings.destinations[0][0] if self.settings.destinations else "/")
+            start or (self.destinations()[0][0] if self.destinations() else "/")
         )
         self.picker_open = True
 
@@ -2102,6 +2142,8 @@ class Lab4App:
                 found.append(
                     "destination must be a BioHPC path, e.g. /biohpc/data2/M231"
                 )
+            elif self.folder_problems(dest):
+                found += self.folder_problems(dest)
             elif self.dest_checked != dest or self.dest_state is None:
                 found.append("checking destination...")
             elif self.dest_state not in ("exists", "new"):
@@ -2115,6 +2157,7 @@ class Lab4App:
                 found.append("select a file or folder")
             elif self.selected.endswith(SIDECAR_SUFFIX):
                 found.append("that is already a sidecar")
+            found += self.folder_problems(self.path_browse)
             found += self.recording.problems()
         elif self.page == "recordings":
             if self.schema is None:
@@ -2629,13 +2672,17 @@ class Lab4App:
         flags = imgui.TableFlags_.row_bg | imgui.TableFlags_.borders_inner_h
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         imgui.text_colored(ACCENT, f"{fa.ICON_FA_FOLDER_OPEN}  Destinations")
-        draw_hint("edit these in Settings")
+        draw_hint(
+            "edit these in Settings"
+            if self.folders is None
+            else "your Lab4 folders; an owner or superuser changes them on the website"
+        )
         if imgui.begin_table("##destinations", 2, flags):
             imgui.table_setup_column(
                 "path", imgui.TableColumnFlags_.width_fixed, 15 * em
             )
             imgui.table_setup_column("holds", imgui.TableColumnFlags_.width_stretch)
-            for path, description in self.settings.destinations:
+            for path, description in self.destinations():
                 imgui.table_next_row()
                 imgui.table_next_column()
                 imgui.text_colored(KEY, path)
@@ -2939,8 +2986,7 @@ class Lab4App:
         if imgui.button(label_browse):
             self.open_destination_picker()
         presets = {
-            path.rstrip("/"): description
-            for path, description in self.settings.destinations
+            path.rstrip("/"): description for path, description in self.destinations()
         }
         if not dest:
             draw_wrapped("type a BioHPC folder or browse for one", DIM)
@@ -3168,7 +3214,7 @@ class Lab4App:
         )
         if not imgui.begin_popup_modal(TITLE_PICKER, None)[0]:
             return
-        for path, description in self.settings.destinations:
+        for path, description in self.destinations():
             if imgui.small_button(f"{path}##shortcut_{path}"):
                 self.list_picker(path)
             if imgui.is_item_hovered() and description:
@@ -3762,6 +3808,8 @@ class Lab4App:
             )
         elif self.moves_data():
             draw_wrapped(f"the data path changes, so {name} is left as it is", DIM)
+        elif not is_writable(self.folders, self.picked_lab4["recording"]["data_path"]):
+            draw_wrapped(f"{name} is outside your folders, so it is left as it is", DIM)
         else:
             _, self.rewrite_sidecar = imgui.checkbox(
                 f"Save also rewrites {name}", self.rewrite_sidecar
@@ -5052,7 +5100,12 @@ class Lab4App:
         """Folders offered on Transfer."""
         em = imgui.get_font_size()
         s = self.settings
-        draw_wrapped("The folders Transfer offers.", DIM)
+        draw_wrapped(
+            "The folders Transfer offers."
+            if self.folders is None
+            else "Signed in to Lab4, Transfer offers your Lab4 folders instead of these.",
+            DIM,
+        )
         remove = None
         for i, pair in enumerate(s.destinations):
             if imgui.small_button(f"{fa.ICON_FA_XMARK}##dest_{i}"):

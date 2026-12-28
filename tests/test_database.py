@@ -11,7 +11,11 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from imgui_lab4_interface.database import Credentials, Lab4Database
+from imgui_lab4_interface.database import (
+    QUERY_HAS_FOLDERS,
+    Credentials,
+    Lab4Database,
+)
 from imgui_lab4_interface.lab4 import Recording
 
 DEV = Path(__file__).resolve().parents[1] / ".dev"
@@ -83,6 +87,22 @@ def admin_connection() -> psycopg.Connection:
     )
 
 
+def set_folders(conn: psycopg.Connection, paths: list[str]) -> None:
+    """Make paths the lab user's folders, the first the default."""
+    conn.execute(
+        """
+        INSERT INTO lab4_ops.app_users (gitlab_user_id, username, database_role, access_level, last_verified_at)
+        VALUES (1, 'dev-user', 'lab4_u_1', 0, now()) ON CONFLICT DO NOTHING
+        """
+    )
+    conn.execute("DELETE FROM lab4_ops.user_folders WHERE gitlab_user_id = 1")
+    for i, path in enumerate(paths):
+        conn.execute(
+            "INSERT INTO lab4_ops.user_folders (gitlab_user_id, path, is_default) VALUES (1, %s, %s)",
+            (path, i == 0),
+        )
+
+
 @pytest.fixture
 def lab_credentials() -> Credentials:
     load("secrets.json")
@@ -98,10 +118,19 @@ def lab_credentials() -> Credentials:
 
 @pytest.fixture
 def tag(lab_credentials):
-    """A unique prefix for the rows a test adds, removed afterwards with the superuser (lab users cannot delete)."""
+    """
+    A unique prefix for the rows a test adds, removed afterwards with the superuser (lab users cannot delete). Where
+    the database has folder lists, the lab user may save to /biohpc/data2/<tag>.
+    """
     tag = f"test-{uuid.uuid4().hex[:8]}"
+    with admin_connection() as conn:
+        has_folders = conn.execute(QUERY_HAS_FOLDERS).fetchone()[0]
+        if has_folders:
+            set_folders(conn, [f"/biohpc/data2/{tag}"])
     yield tag
     with admin_connection() as conn:
+        if has_folders:
+            set_folders(conn, [])
         for table in ("recording", "session", "subject"):
             conn.execute(
                 f"DELETE FROM lab4.{table} WHERE subject_id LIKE %s", (f"{tag}%",)
@@ -470,3 +499,59 @@ def test_window_edits_a_recording_and_rewrites_its_sidecar(
     ]
     app.executor.shutdown(wait=True)
     app.executor_long.shutdown(wait=True)
+
+
+def test_window_saves_only_to_the_users_folders(
+    lab_credentials, tag, tmp_path, monkeypatch
+):
+    from imgui_lab4_interface import Settings
+    from imgui_lab4_interface.app import Lab4App
+
+    with admin_connection() as conn:
+        if not conn.execute(QUERY_HAS_FOLDERS).fetchone()[0]:
+            pytest.skip("this Lab4 checkout has no folder lists")
+        set_folders(conn, ["/biohpc/data4/flynn", "/biohpc/data5/flynn"])
+    monkeypatch.setenv("IMGUI_LAB4_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LAB4_SECRETS_PATH", str(DEV / "secrets.json"))
+    for folder in ("data4/flynn", "data4/asako", "data5/flynn"):
+        (tmp_path / "mount" / folder).mkdir(parents=True)
+    (tmp_path / "rec.tif").write_bytes(b"tif")
+    app = Lab4App(Settings(mount_root=str(tmp_path / "mount"), mount_base="/biohpc"))
+    app.page, app.attach = "transfer", False
+    app.sources = [str(tmp_path / "rec.tif")]
+    app.dest = "/biohpc/data4/asako"
+    app.sign_in()
+    settle(app)
+
+    # signing in moves the destination to the default folder
+    assert app.dest == "/biohpc/data4/flynn"
+    assert [path for path, _ in app.destinations()] == [
+        "/biohpc/data4/flynn",
+        "/biohpc/data5/flynn",
+    ]
+    for dest, allowed in (
+        ("/biohpc/data5/flynn/M231", True),
+        ("/biohpc/data4/asako", False),
+        ("/biohpc/data4/flynn/../asako", False),
+        ("/biohpc/data4/flynn2", False),
+    ):
+        app.dest = dest
+        app.check_destination()
+        settle(app)
+        assert (app.problems() == []) is allowed, (dest, app.problems())
+
+    # a write the page did not stop is refused by the storage, also after the connection is rebuilt
+    app.connect()
+    settle(app)
+    with pytest.raises(PermissionError):
+        app.storage.open_write("/biohpc/data4/asako/x.json")
+    app.path_browse, app.selected, app.page = "/biohpc/data4/asako", "x.h5", "browse"
+    assert any("is not in one of your folders" in p for p in app.problems())
+
+    # a changed list is followed on refresh, and an empty one saves nowhere
+    with admin_connection() as conn:
+        set_folders(conn, [])
+    app.submit("refresh", app.db.schema)
+    settle(app)
+    app.page = "transfer"
+    assert any("no Lab4 folder yet" in p for p in app.problems())

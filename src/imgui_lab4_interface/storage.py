@@ -3,7 +3,8 @@ BioHPC storage, or a machine in Settings.machines, over a mounted share or ssh, 
 files to BioHPC.
 
 Paths are always the storage's own: BioHPC paths (/biohpc/data2/...), the ones Lab4 stores, or the machine's.
-Nothing here deletes, moves or renames; open_write, open_tree and mkdir are the only writes.
+Nothing here deletes, moves or renames; open_write, open_tree and mkdir are the only writes, and with folders set they
+refuse any path outside them.
 """
 
 import io
@@ -82,6 +83,19 @@ def ssh_error(text: str) -> str:
     )
 
 
+def is_writable(folders: Optional[list[str]], path: str) -> bool:
+    """Whether path is one of folders or inside one; folders None allows every path."""
+    path = posixpath.normpath(path)
+    return folders is None or any(
+        path == folder or path.startswith(f"{folder}/") for folder in folders
+    )
+
+
+def require_writable(folders: Optional[list[str]], path: str) -> None:
+    if not is_writable(folders, path):
+        raise PermissionError(f"{path} is not in one of your Lab4 folders")
+
+
 class Entry(NamedTuple):
     name: str
     is_dir: bool
@@ -99,6 +113,8 @@ class Record(NamedTuple):
 
 class Storage(Protocol):
     label: str
+    # the folders writes are limited to; None for no limit
+    folders: Optional[list[str]]
 
     def check(self) -> None:
         """Raise OSError when the storage cannot be reached."""
@@ -144,6 +160,7 @@ class MountedStorage:
     def __init__(self, root: str, base: str = "/", label: Optional[str] = None):
         self.root = Path(root)
         self.base = "/" + base.strip("/")
+        self.folders: Optional[list[str]] = None
         self.label = label or (
             f"{root} ({self.base})" if str(root) else "no mount root"
         )
@@ -184,17 +201,20 @@ class MountedStorage:
         return texts
 
     def mkdir(self, path: str) -> None:
+        require_writable(self.folders, path)
         self.local(path).mkdir(exist_ok=True)
 
     def open_read(self, path: str) -> BinaryIO:
         return self.local(path).open("rb")
 
     def open_write(self, path: str) -> BinaryIO:
+        require_writable(self.folders, path)
         target = self.local(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         return target.open("wb")
 
     def open_tree(self, dest: str) -> "FileByFile":
+        require_writable(self.folders, dest)
         return FileByFile(self, dest)
 
     def walk(self, root: str) -> Iterator[Record]:
@@ -367,6 +387,7 @@ class SshStorage:
 
     def __init__(self, host: str, label: Optional[str] = None):
         self.host = host
+        self.folders: Optional[list[str]] = None
         self.label = label or f"ssh {host}"
         self.base = [
             "ssh",
@@ -441,15 +462,18 @@ class SshStorage:
         return texts
 
     def mkdir(self, path: str) -> None:
+        require_writable(self.folders, path)
         self.run(f"test -d {shlex.quote(path)} || mkdir {shlex.quote(path)}")
 
     def open_read(self, path: str) -> SshReader:
         return SshReader(self.base, path)
 
     def open_write(self, path: str) -> SshWriter:
+        require_writable(self.folders, path)
         return SshWriter(self.base, path)
 
     def open_tree(self, dest: str) -> SshTar:
+        require_writable(self.folders, dest)
         return SshTar(self.base, dest)
 
     def walk(self, root: str) -> Iterator[Record]:

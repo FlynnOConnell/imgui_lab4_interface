@@ -265,6 +265,27 @@ def test_transfer_makes_one_new_folder_but_not_its_parents(tmp_path):
     assert not (tmp_path / "mount" / "data2" / "M232").exists()
 
 
+@pytest.mark.parametrize("kind", ["mounted", "ssh"])
+def test_writes_outside_the_folders_are_refused(tmp_path, kind):
+    # the ssh host is never reached: every write is refused before a command runs
+    storage = (
+        MountedStorage(str(tmp_path), "/biohpc")
+        if kind == "mounted"
+        else SshStorage("no-such-host")
+    )
+    storage.folders = ["/biohpc/data4/flynn"]
+    for path in (
+        "/biohpc/data4/asako/x",
+        "/biohpc/data4/flynn/../asako/x",
+        "/biohpc/data4/flynn2",
+        "/biohpc/data4",
+    ):
+        for write in (storage.mkdir, storage.open_write, storage.open_tree):
+            with pytest.raises(PermissionError, match="your Lab4 folders"):
+                write(path)
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_destination_state(tmp_path):
     (tmp_path / "data2" / "M231").mkdir(parents=True)
     (tmp_path / "data2" / "notes.txt").write_text("x")
