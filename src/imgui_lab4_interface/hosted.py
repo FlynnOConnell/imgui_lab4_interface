@@ -78,8 +78,8 @@ ROUNDINGS = (
     "tab_rounding",
 )
 PORT = 8810
-# pml_utilities puts its badges bottom right, over the window's own buttons; the connection badge has a button only
-# when disconnected
+# pml_utilities puts its badges bottom right, over the window's own buttons; the connection badge has a
+# button only while disconnected, and shows only then
 STYLE_PAGE = (
     "<style>#fit, #canvas .renderview-resizer, #status:not(:has(button)) { display: none; }"
     " #status { inset: 4px auto auto 50%; transform: translateX(-50%); }</style>"

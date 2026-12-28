@@ -176,7 +176,7 @@ uv run pytest
 Tests point `LAB4_SECRETS_PATH` at a missing file. `tests/test_database.py` needs the development database and
 skips without it.
 
-## What changes files
+## Actions that change files
 
 Nothing is deleted, moved or renamed on BioHPC. Every action that writes data or deletes rows asks first:
 
