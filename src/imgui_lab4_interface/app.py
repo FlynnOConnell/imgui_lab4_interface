@@ -3496,6 +3496,8 @@ class Lab4App:
             for entry in self.entries:
                 item = items.get(entry.name, {})
                 kind = item.get("kind")
+                if kind is None and not entry.is_dir:
+                    kind = classify_file(entry.name)
                 imgui.table_next_row()
                 imgui.table_next_column()
                 icon = fa.ICON_FA_FOLDER if entry.is_dir else fa.ICON_FA_FILE
@@ -3572,14 +3574,17 @@ class Lab4App:
                         if blockers
                         else f"register {self.recording.label()} in Lab4 with this file"
                     )
-            if item.get("kind"):
-                tool, _, description = KINDS[item["kind"]]
+            kind = item.get("kind")
+            if kind is None and is_file:
+                kind = classify_file(self.selected)
+            if kind is not None:
+                tool, _, description = KINDS[kind]
                 if has_lab4:
                     imgui.same_line()
                 if imgui.small_button(f"{fa.ICON_FA_EYE}  Open in {tool}"):
                     self.open_dataset(
-                        path=f"{self.path_browse.rstrip('/')}/{self.selected}",
-                        kind=item["kind"],
+                        path=path,
+                        kind=kind,
                     )
                 imgui.same_line()
                 imgui.text_disabled(description)
