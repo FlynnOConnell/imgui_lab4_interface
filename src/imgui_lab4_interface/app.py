@@ -503,7 +503,16 @@ def kind_of(path: str) -> tuple[str, bool, Optional[str]]:
 
 
 class Lab4App:
-    """The window's state. Settings are read from the data folder when not given."""
+    """
+    The window's state. Settings are read from the data folder when not given.
+
+    Attributes:
+        hosted (bool): Whether the window is drawn in a browser on the Lab4 website (hosted.HostedApp)
+        page_start (str): The page shown first, and the one Esc goes back to
+    """
+
+    hosted = False
+    page_start = "home"
 
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or Settings.load()
@@ -535,7 +544,7 @@ class Lab4App:
         self.mounts: Optional[list[Mount]] = None
         # whether the first mount detection has run; only it falls back to ssh
         self.detected = False
-        self.page = "home"
+        self.page = self.page_start
         # None while checking, "" when reachable, else the error
         self.status: Optional[str] = None
         # footer message, and whether it is an error
@@ -2311,8 +2320,10 @@ class Lab4App:
         """Name, version, user and storage status."""
         em = imgui.get_font_size()
         imgui.dummy(imgui.ImVec2(0, 0.2 * em))
-        hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
-        imgui.same_line(0, 0.5 * em)
+        if not self.hosted:
+            # hello_imgui loads images only into a window of its own
+            hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
+            imgui.same_line(0, 0.5 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
         imgui.push_font(None, 1.5 * em)
         imgui.text_colored(ACCENT, "Studio")
@@ -2394,7 +2405,7 @@ class Lab4App:
             and not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
             and not outlined
         ):
-            self.page = "home"
+            self.page = self.page_start
         em = imgui.get_font_size()
         avail = imgui.get_content_region_avail()
         dl = imgui.get_window_draw_list()
@@ -5258,10 +5269,16 @@ class Lab4App:
         label = self.label_action()
         spacing = imgui.get_style().item_spacing.x
         padding = 2 * imgui.get_style().frame_padding.x + 1.5 * em
-        text_out = f"{fa.ICON_FA_POWER_OFF}  Sign out of Lab4"
+        # the website signs a hosted window in and out, and closes it
+        text_out = (
+            f"{fa.ICON_FA_POWER_OFF}  Sign out of Lab4"
+            if self.schema is not None and not self.hosted
+            else None
+        )
+        text_quit = None if self.hosted else "Quit"
         widths = [
             imgui.calc_text_size(t).x + padding
-            for t in [text_out if self.schema is not None else None, "Quit", label]
+            for t in [text_out, text_quit, label]
             if t
         ]
         height = 1.7 * em
@@ -5271,7 +5288,7 @@ class Lab4App:
         imgui.table_setup_column(
             "##buttons",
             imgui.TableColumnFlags_.width_fixed,
-            sum(widths) + spacing * (len(widths) - 1),
+            sum(widths) + spacing * max(0, len(widths) - 1),
         )
         imgui.table_next_row()
         imgui.table_next_column()
@@ -5304,17 +5321,18 @@ class Lab4App:
             )
         imgui.table_next_column()
         idl.push_button_style(dialog.theme, primary=False)
-        if self.schema is not None:
+        if text_out is not None:
             if imgui.button(text_out, imgui.ImVec2(widths[0], height)):
                 self.sign_out()
             imgui.same_line()
-        if imgui.button(
-            "Quit", imgui.ImVec2(widths[1 if self.schema is not None else 0], height)
-        ):
-            dialog.cancel()
+        if text_quit is not None:
+            if imgui.button(
+                text_quit, imgui.ImVec2(widths[0 if text_out is None else 1], height)
+            ):
+                dialog.cancel()
+            imgui.same_line()
         idl.pop_button_style()
         if label is not None:
-            imgui.same_line()
             imgui.push_style_color(imgui.Col_.button, COLORS_GO[0])
             imgui.push_style_color(imgui.Col_.button_hovered, COLORS_GO[1])
             imgui.push_style_color(imgui.Col_.button_active, COLORS_GO[2])
