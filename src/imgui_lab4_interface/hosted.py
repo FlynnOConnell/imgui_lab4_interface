@@ -1,9 +1,19 @@
 """
-PML Studio in a browser, as the Lab4 website shows it: one window process per signed-in person.
+PML Studio in a browser, as the Lab4 website shows it: one window process per signed-in person, and one per viewer they
+open from it, each in a tab.
 
 Host answers /studio-live/ behind the website's Caddy. It passes the browser's Lab4 cookie on to the website to learn
-who is asking, and starts that person a window of their own with their own Lab4 credentials. Nothing the browser sends
-names a person or a window, so nobody can reach another's.
+who is asking, and starts that person a window of their own with their own Lab4 credentials. A viewer's address works
+only for the person who opened it. The window asks for a viewer with the key Host gave it; the viewer runs confined
+(confine.py), so it reads /biohpc and writes only in its user's Lab4 folders.
+
+Host answers
+    /                       the tabs (assets/tabs.html)
+    /window/                the caller's PML Studio
+    /viewers                the caller's viewers, as json
+    /viewers/<id>/          one viewer
+    /viewers/<id>/close     stops it (POST)
+    /open                   starts one (POST, from a window)
 
 Needs pml_utilities with its server extra, which draws the window and carries it to the browser.
 
@@ -13,8 +23,10 @@ Needs pml_utilities with its server extra, which draws the window and carries it
 import argparse
 import asyncio
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -30,6 +42,7 @@ import imgui_data_loader as idl
 from imgui_bundle import hello_imgui, imgui
 from mbo_utilities.gui.canvas_server import (
     SESSION_KEY_ENV,
+    SESSION_KEY_HEADER,
     BrowserCanvas,
     CanvasServer,
     client_js,
@@ -48,7 +61,9 @@ from mbo_utilities.gui.studio_server import _stop_with
 from mbo_utilities.gui.window_server import CanvasWindow
 from rendercanvas.http import resources
 
+from imgui_lab4_interface import confine
 from imgui_lab4_interface.app import THEME, TITLE_WINDOW, Lab4App
+from imgui_lab4_interface.catalog import KINDS
 from imgui_lab4_interface.config import Settings
 from imgui_lab4_interface.shortcut import DIR_ASSETS
 
@@ -77,6 +92,11 @@ ENDED = (None, 0, -signal.SIGTERM, -signal.SIGKILL)
 # how long one answer from the website stands for a cookie, so signing out reaches the window within it
 SECONDS_CALLER = 30
 TIMEOUT_LAB4 = 10
+TIMEOUT_HOST = 10
+BYTES_REQUEST_MAX = 65536
+PAGE_TABS = DIR_ASSETS / "tabs.html"
+# what a viewer reads besides /biohpc and its Python: libraries, drivers and their settings
+FOLDERS_SYSTEM = ("/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/sys")
 
 
 class HostedApp(Lab4App):
@@ -88,7 +108,8 @@ class HostedApp(Lab4App):
     hosted = True
     page_start = "recordings"
 
-    def __init__(self, mount_root: str):
+    def __init__(self, mount_root: str, host: str):
+        self.host = host
         super().__init__(
             settings=Settings(
                 backend="mounted",
@@ -121,9 +142,27 @@ class HostedApp(Lab4App):
     def open_local(
         self, local: Path, kind: Optional[str], unit: Optional[str] = None
     ) -> None:
-        """Viewers are programs on a desktop; the website cannot show them yet."""
-        self.message = f"open {local.name} from PML Studio on your computer; the website cannot show it yet"
+        """Ask the host to open local in a tab."""
         self.failed = True
+        if kind is None or KINDS[kind][:2] != ("mbo", []):
+            self.message = f"{local.name} opens only in PML Studio on your computer"
+            return
+        request = urllib.request.Request(
+            f"{self.host}/open",
+            data=json.dumps(
+                {"path": str(local), "unit": unit, "folders": self.folders}
+            ).encode(),
+            headers={SESSION_KEY_HEADER: os.environ[SESSION_KEY_ENV]},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_HOST):
+                pass
+        except urllib.error.HTTPError as e:
+            self.message = e.read().decode()
+        except OSError as e:
+            self.message = f"cannot open {local.name}: {e}"
+        else:
+            self.message, self.failed = f"opened {local.name} in a tab", False
 
     def check_environment(self) -> None:
         """The server's environment is not the user's to update."""
@@ -165,10 +204,10 @@ def style_window() -> None:
     style.set_color_(imgui.Col_.window_bg, imgui.ImVec4(*THEME.bg))
 
 
-def serve_window(port: int, mount_root: str, parent_pid: int) -> None:
+def serve_window(port: int, mount_root: str, host: str, parent_pid: int) -> None:
     """Draw one HostedApp for the browser until the host stops it or is gone."""
     select_http_backend()
-    app = HostedApp(mount_root=mount_root)
+    app = HostedApp(mount_root=mount_root, host=host)
     canvas = BrowserCanvas(size=SIZE_CANVAS, max_fps=30.0)
     server = CanvasServer(
         CanvasWindow(canvas, app.dialog.render, app.close),
@@ -190,18 +229,42 @@ class Caller(NamedTuple):
     username: str
 
 
+def command_confined(
+    command: list[str], mount_root: str, home: Path, folders: list[Path]
+) -> list[str]:
+    """command, held to reading mount_root and its own programs and to writing in home and folders."""
+    read = [
+        *FOLDERS_SYSTEM,
+        *(sys.prefix, sys.base_prefix),
+        # the environment's packages, and checkouts installed editable
+        *(p for p in sys.path if os.path.isdir(p)),
+        mount_root,
+    ]
+    options = [f"--read={p}" for p in read]
+    # /dev holds the GPU; its other devices keep their own permissions
+    options += [f"--write={p}" for p in ("/dev", home, *folders)]
+    return [sys.executable, "-I", confine.__file__, *options, "--", *command]
+
+
 class Host(Gateway):
     """
-    Serves each signed-in Lab4 user their own window at /.
+    Serves each signed-in Lab4 user their own window and viewers, as tabs at /.
 
     Args:
         lab4 (str): The website's address, asked who a cookie belongs to
         mount_root (str): Local folder /biohpc is mounted at
-        dir_state (Path): Holds a folder per user: credentials, settings and log
+        dir_state (Path): Holds a folder per user: credentials, settings and logs
+        max_viewers (int): Most viewers one person has open
+        max_sessions (int): Most windows and viewers of everyone together
     """
 
-    def __init__(self, lab4: str, mount_root: str, dir_state: Path, **options):
+    def __init__(
+        self, lab4: str, mount_root: str, dir_state: Path, max_viewers: int, **options
+    ):
         super().__init__(**options)
+        self.max_viewers = max_viewers
+        # viewer: when its user last asked for it, so the tabs bring it forward
+        self.asked: dict[str, float] = {}
         self.lab4 = lab4.rstrip("/")
         self.mount_root = mount_root
         self.dir_state = dir_state
@@ -234,12 +297,88 @@ class Host(Gateway):
             self.callers[key] = caller, now + SECONDS_CALLER
         return self.callers[key][0], cookie
 
-    def start(self, caller: Caller, credentials: dict) -> Session:
-        """Start the caller's window process; the watcher marks it ready once it listens."""
+    def check_room(self) -> None:
         if len(self.live()) >= self.max_sessions:
             raise SessionLimitError(
-                f"{self.max_sessions} people are using PML Studio, the most this server runs"
+                f"PML Studio is full: {self.max_sessions} windows and viewers are open on this server"
             )
+
+    def viewers(self, user: str) -> list[Session]:
+        """The viewers user has open or that stopped with an error, oldest first."""
+        return [
+            s
+            for s in self.sessions.values()
+            if s.id.startswith(f"{user}-") and s.proc.poll() not in ENDED[1:]
+        ]
+
+    def open_viewer(
+        self, user: str, path: str, unit: Optional[str], folders: list[str]
+    ) -> Session:
+        """
+        Start the Studio viewer on path for user, or return the one already on it.
+
+        Args:
+            user (str): Lab4 user id, the name of their folder in dir_state
+            path (str): Local path below mount_root
+            unit (str): Unit of a .mesc, else its first
+            folders (list[str]): /biohpc folders the user can write in
+        """
+        root = Path(self.mount_root).resolve(strict=True)
+        local = Path(path).resolve(strict=True)
+        if not local.is_relative_to(root):
+            raise PermissionError(f"{local.name} is outside {ROOT}")
+        opened = self.viewers(user)
+        for session in opened:
+            if (session.path, session.widget) == (local, unit or ""):
+                self.asked[session.id] = time.time()
+                return session
+        if len(opened) >= self.max_viewers:
+            raise SessionLimitError(
+                f"{self.max_viewers} viewers are open, the most one person can have; close a tab first"
+            )
+        self.check_room()
+        # /biohpc folders as they are here; one that does not exist yet has nothing to save beside
+        writable = [
+            p
+            for p in (
+                (root / f.removeprefix(ROOT).lstrip("/")).resolve() for f in folders
+            )
+            if p.is_dir() and p != root and p.is_relative_to(root)
+        ]
+        home = self.dir_state / user / "viewers"
+        (home / "tmp").mkdir(mode=0o700, parents=True, exist_ok=True)
+        name = f"{user}-{secrets.token_hex(4)}"
+        port, key = _free_port(), os.urandom(24).hex()
+        command = [
+            *(sys.executable, "-m", "mbo_utilities.gui.studio_server", str(local)),
+            *("--port", str(port), "--parent-pid", str(os.getpid())),
+            *(["--unit", unit] if unit else []),
+        ]
+        log = home / f"{name}.log"
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+        with log.open("wb") as out:
+            process = subprocess.Popen(
+                command_confined(command, str(root), home, writable),
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                env={
+                    **environment,
+                    SESSION_KEY_ENV: key,
+                    "HOME": str(home),
+                    "TMPDIR": str(home / "tmp"),
+                },
+                cwd=home,
+                start_new_session=True,
+            )
+        session = Session(name, local, unit or "", port, key, log, process)
+        self.sessions[name] = session
+        self.asked[name] = time.time()
+        return session
+
+    def start(self, caller: Caller, credentials: dict) -> Session:
+        """Start the caller's window process; the watcher marks it ready once it listens."""
+        self.check_room()
         folder = self.dir_state / str(caller.user_id)
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         path_credentials = folder / "secrets.json"
@@ -252,6 +391,7 @@ class Host(Gateway):
                 [
                     *(sys.executable, "-m", "imgui_lab4_interface.hosted", "window"),
                     *("--port", str(port), "--biohpc", self.mount_root),
+                    *("--studio", f"http://127.0.0.1:{self.port}"),
                     *("--parent-pid", str(os.getpid())),
                 ],
                 stdin=subprocess.DEVNULL,
@@ -282,22 +422,61 @@ class Host(Gateway):
         return session
 
     async def _http(self, scope, receive, send) -> None:
-        name = scope["path"].lstrip("/")
+        path = scope["path"].strip("/")
+        name = path.rpartition("/")[2]
         if name == "renderview-client.js":
             await _respond(send, 200, client_js(), "text/javascript")
-            return
-        if name in resources and name != "index.html":
+        elif name in resources and name != "index.html":
             content_type, body = resources[name]
             await _respond(send, 200, body, content_type)
-            return
-        if name:
+        elif path == "open":
+            await self._http_open(scope, receive, send)
+        elif path in ("", "window") or path.partition("/")[0] == "viewers":
+            await self._http_caller(path, scope, send)
+        else:
             await _respond(send, 404, b"Not Found")
+
+    async def _http_open(self, scope, receive, send) -> None:
+        """Start a viewer for the window whose key the request carries."""
+        key = dict(scope["headers"]).get(SESSION_KEY_HEADER.encode(), b"")
+        user = next(
+            (
+                s.id
+                for s in self.live()
+                if s.id.isdecimal() and hmac.compare_digest(key, s.key.encode())
+            ),
+            None,
+        )
+        if user is None or scope["method"] != "POST":
+            await _respond(send, 403, b"Forbidden")
             return
+        body, more = b"", True
+        while more and len(body) <= BYTES_REQUEST_MAX:
+            message = await receive()
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+        try:
+            session = self.open_viewer(user, **json.loads(body))
+        except (SessionLimitError, OSError) as e:
+            await _respond(send, 409, str(e).encode(), "text/plain; charset=utf-8")
+            return
+        await _respond(send, 200, json.dumps(session.id), "application/json")
+
+    async def _http_caller(self, path: str, scope, send) -> None:
+        """Answer the signed-in caller: the tabs, their window, or their viewers."""
         status, heading, detail, log = 200, "Starting PML Studio", "", ""
+        again = ""
         try:
             caller, cookie = await self.caller(scope)
             if caller is None:
                 status, heading = 401, "Sign in to Lab4 to use PML Studio"
+            elif path == "":
+                page = PAGE_TABS.read_bytes()
+                await _respond(send, 200, page, "text/html; charset=utf-8")
+                return
+            elif path != "window":
+                await self._http_viewers(path, str(caller.user_id), scope, send)
+                return
             else:
                 session = self.sessions.get(str(caller.user_id))
                 failed = session is not None and session.proc.poll() not in ENDED
@@ -307,10 +486,9 @@ class Host(Gateway):
                     status, heading = 500, "PML Studio stopped with an error"
                     detail = "Send the text below to a Lab4 owner."
                     log = session.log_tail()
+                    again = " <a href='./?again'>Start it again</a>"
                 if session.state == "ready":
-                    page = page_html(TITLE_WINDOW, "Connecting to PML Studio ...")
-                    page = page.replace("</head>", f"{STYLE_PAGE}</head>")
-                    await _respond(send, 200, page, "text/html; charset=utf-8")
+                    await self._canvas(send, TITLE_WINDOW)
                     return
         except SessionLimitError as e:
             status, heading, detail = 503, "PML Studio is full", str(e)
@@ -319,26 +497,87 @@ class Host(Gateway):
             detail = f"{e.code} {e.reason}; ask a Lab4 owner"
         except OSError as e:
             status, heading, detail = 502, "Lab4 does not answer", str(e)
+        await self._status(send, status, heading, detail, log, again)
+
+    async def _http_viewers(self, path: str, user: str, scope, send) -> None:
+        """The user's viewers as json, one of them, or closing it."""
+        opened = {s.id: s for s in self.viewers(user)}
+        _, _, rest = path.partition("/")
+        name, _, action = rest.partition("/")
+        if not rest:
+            # the tabs ask for this while they are open, so a hidden viewer is not idle
+            now = time.monotonic()
+            for session in (*opened.values(), self.sessions.get(user)):
+                if session is not None:
+                    session.idle_since = now
+            body = [
+                {
+                    "id": s.id,
+                    "asked": self.asked[s.id],
+                    "name": " ".join([s.name, s.widget.rpartition("/")[2]]).strip(),
+                    "path": f"{ROOT}/{s.path.relative_to(Path(self.mount_root).resolve())}",
+                }
+                for s in opened.values()
+            ]
+            await _respond(send, 200, json.dumps(body), "application/json")
+        elif name not in opened or action not in ("", "close"):
+            await _respond(send, 404, b"Not Found")
+        elif action == "close":
+            if scope["method"] != "POST" or not self.same_site(scope):
+                await _respond(send, 403, b"Forbidden")
+                return
+            await self.stop(name, "closed")
+            self.sessions.pop(name, None)
+            self.asked.pop(name, None)
+            await _respond(send, 200, b"closed")
+        elif opened[name].proc.poll() is not None:
+            await self._status(
+                send,
+                500,
+                f"The viewer of {opened[name].name} stopped with an error",
+                "Close the tab and open it again.",
+                opened[name].log_tail(),
+            )
+        elif opened[name].state == "ready":
+            await self._canvas(send, opened[name].name)
+        else:
+            await self._status(send, 200, f"Opening {opened[name].name}")
+
+    async def _canvas(self, send, title: str) -> None:
+        page = page_html(title, f"Connecting to {title} ...")
+        page = page.replace("</head>", f"{STYLE_PAGE}</head>")
+        await _respond(send, 200, page, "text/html; charset=utf-8")
+
+    async def _status(
+        self, send, status: int, heading: str, detail="", log="", link=""
+    ) -> None:
         page = _status_page(heading, detail, log, "./", refresh=status == 200)
-        link = " <a href='./?again'>Start it again</a>" if status == 500 else ""
         page = page.replace(" <a href='./'>sessions</a>", link)
         await _respond(send, status, page, "text/html; charset=utf-8")
 
-    async def _websocket(self, scope, receive, send) -> None:
-        """Carry the caller's own window; a page of another site is refused, whatever cookie came with it."""
+    def same_site(self, scope) -> bool:
+        """Whether a page of the site itself sent the request, not one that borrows the visitor's cookie."""
         headers = dict(scope["headers"])
         origin = urlsplit(headers.get(b"origin", b"").decode("latin-1")).netloc
+        return origin == headers.get(b"host", b"").decode("latin-1")
+
+    async def _websocket(self, scope, receive, send) -> None:
+        """Carry the caller's own window or viewer; a page of another site is refused, whatever cookie it sends."""
         try:
             caller, _ = await self.caller(scope)
         except OSError:
             caller = None
-        if caller is None or origin != headers.get(b"host", b"").decode("latin-1"):
+        path = scope["path"].strip("/")
+        name = path.removeprefix("viewers/")
+        if path == "window" and caller is not None:
+            name = str(caller.user_id)
+        elif caller is None or not name.startswith(f"{caller.user_id}-"):
+            name = None
+        if name is None or not self.same_site(scope):
             await send({"type": "websocket.close", "code": 1008})
             return
         window = asyncio.create_task(
-            super()._websocket(
-                {**scope, "path": f"/s/{caller.user_id}/"}, receive, send
-            )
+            super()._websocket({**scope, "path": f"/s/{name}/"}, receive, send)
         )
         signed_out = asyncio.create_task(self.wait_sign_out(scope, caller))
         await asyncio.wait({window, signed_out}, return_when=asyncio.FIRST_COMPLETED)
@@ -367,7 +606,12 @@ def main() -> None:
     serve.add_argument("--lab4", required=True, help="address of the Lab4 website")
     serve.add_argument("--host", default="127.0.0.1", help="interface to listen on")
     serve.add_argument("--port", type=int, default=PORT)
-    serve.add_argument("--max-users", type=int, default=20)
+    serve.add_argument(
+        "--max-sessions", type=int, default=20, help="windows and viewers, everyone's"
+    )
+    serve.add_argument(
+        "--max-viewers", type=int, default=4, help="viewers one person has open"
+    )
     serve.add_argument(
         "--idle-minutes", type=float, default=30, help="stop a window nobody has open"
     )
@@ -376,6 +620,7 @@ def main() -> None:
     )
     window = commands.add_parser("window", help="one user's window; the host runs it")
     window.add_argument("--port", type=int, required=True)
+    window.add_argument("--studio", required=True, help="the host's address")
     window.add_argument("--parent-pid", type=int, required=True)
     for command in (serve, window):
         command.add_argument(
@@ -383,7 +628,7 @@ def main() -> None:
         )
     args = parser.parse_args()
     if args.command == "window":
-        serve_window(args.port, args.biohpc, args.parent_pid)
+        serve_window(args.port, args.biohpc, args.studio, args.parent_pid)
         return
     Host(
         lab4=args.lab4,
@@ -391,7 +636,8 @@ def main() -> None:
         dir_state=args.state,
         host=args.host,
         port=args.port,
-        max_sessions=args.max_users,
+        max_sessions=args.max_sessions,
+        max_viewers=args.max_viewers,
         idle_timeout=60 * args.idle_minutes,
     ).serve()
 

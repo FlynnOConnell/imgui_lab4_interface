@@ -114,6 +114,17 @@ that person's credentials the same way, and starts one window process per person
 signing out. `HostedApp` is `Lab4App` with Browse storage and Lab4 recordings only: Transfer reads files on the user's
 own computer, and the other pages start programs on it. It writes nowhere until the folder list is read.
 
+`/` is a page of tabs (`assets/tabs.html`): the window and one per viewer, each its own process and address. The page
+asks for the list every second. Hiding a tab unloads its page, and a canvas with no browser draws nothing. The window
+opens a viewer by asking `Host` at `/open` with its session key, naming the file and the user's folders. A viewer's id
+starts with its user's id, and `Host` answers for it only to that user.
+
+`confine.py` starts each viewer under Landlock: it reads `/biohpc`, the environment and the system's libraries, and
+writes in the user's folders, its own home (`<state>/<user>/viewers`) and `/dev`. The credentials in `<state>/<user>`
+are closed to it. A folder added to the user's list reaches viewers opened after that. On kernels before 6.2
+(lab-research runs 5.15) Landlock does not stop a direct `truncate(2)` of a file outside; opening one to write is
+stopped on every version.
+
 pml_utilities draws the window (`CanvasWindow`) and carries it to the browser (`Gateway`); it is imported only here.
 
 ## Catalog

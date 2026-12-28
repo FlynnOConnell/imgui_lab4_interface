@@ -127,6 +127,16 @@ Runs the window for everyone signed in to Lab4, on a machine with `/biohpc` moun
 python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host <address the lab4 server can reach>
 ```
 
+Double-click a recording in Browse storage to open it in a tab. A hidden tab keeps its program and draws nothing.
+Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kernel enforces this, so the machine needs
+Linux 5.13 or later. masknmf and voltage results open only on the desktop.
+
+| option | default | limits |
+|--------|---------|--------|
+| `--max-viewers` | 4 | viewers one person has open |
+| `--max-sessions` | 20 | windows and viewers of everyone together |
+| `--idle-minutes` | 30 | time a program runs with no page open |
+
 ## Files on disk
 
 Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
