@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PML Studio</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #141418; color: #ddd; font: 13px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; background: #0d0d10; }
+  #tabs { display: flex; flex: 1; gap: 2px; padding: 4px 4px 0; overflow-x: auto; scrollbar-width: thin; }
+  #fullscreen { font: 20px system-ui, sans-serif; color: #ccc; background: none; border: 0; cursor: pointer; padding: 0 12px; }
+  #fullscreen:hover { color: #fff; }
+  #fullscreen:focus-visible { outline: 2px solid #6ab0ff; outline-offset: -2px; }
+  .tab { display: flex; align-items: center; border-radius: 5px 5px 0 0; background: #1c1c21; }
+  .tab[aria-current=true] { background: #2f5580; }
+  .tab button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 6px 10px;
+                display: flex; gap: 6px; white-space: nowrap; }
+  .tab .name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+  .tab .detail { color: #aab; }
+  .tab .close { padding: 6px 9px 6px 2px; color: #999; }
+  .tab .close:hover { color: #fff; }
+  .tab button:focus-visible { outline: 2px solid #6ab0ff; outline-offset: -2px; }
+  #message { display: none; padding: 6px 10px; background: #5c2b2b; }
+  iframe { flex: 1; width: 100%; border: 0; display: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <nav id="tabs"></nav>
+  <button id="fullscreen" title="Full screen" aria-label="Full screen">⛶</button>
+</div>
+<div id="message" role="status"></div>
+<script>
+  const SECONDS_POLL = 1
+  const tabs = new Map()
+  let shown = null
+
+  function addTab (id, name, detail, title, address) {
+    const tab = document.createElement('div')
+    tab.className = 'tab'
+    const label = document.createElement('button')
+    for (const [className, text] of [['name', name], ['detail', detail]]) {
+      const span = document.createElement('span')
+      span.className = className
+      span.textContent = text
+      if (text) label.append(span)
+    }
+    label.title = title
+    label.onclick = () => show(id)
+    tab.append(label)
+    if (id !== '') {
+      const close = document.createElement('button')
+      close.className = 'close'
+      close.textContent = '✕'
+      close.setAttribute('aria-label', `Close ${name}`)
+      close.onclick = () => closeTab(id, name)
+      tab.append(close)
+    }
+    const frame = document.createElement('iframe')
+    frame.title = name
+    document.getElementById('tabs').append(tab)
+    document.body.append(frame)
+    tabs.set(id, { tab, frame, address })
+  }
+
+  // a hidden tab lets go of its page: the program keeps running and draws nothing until it is shown again
+  function show (id) {
+    if (id === shown) return
+    for (const [other, { tab, frame, address }] of tabs) {
+      const current = other === id
+      tab.setAttribute('aria-current', current)
+      frame.style.display = current ? 'block' : 'none'
+      if (current) frame.src = address
+      else if (other === shown) frame.src = 'about:blank'
+    }
+    shown = id
+    history.replaceState(null, '', `#${id}`)
+  }
+
+  function removeTab (id) {
+    const { tab, frame } = tabs.get(id)
+    tab.remove()
+    frame.remove()
+    tabs.delete(id)
+    if (id === shown) show('')
+  }
+
+  async function closeTab (id, name) {
+    if (!window.confirm(`Close ${name}? Unsaved work in it is lost.`)) return
+    await fetch(`viewers/${id}/close`, { method: 'POST' })
+    await poll()
+  }
+
+  async function poll () {
+    const message = document.getElementById('message')
+    try {
+      const answer = await fetch('viewers')
+      if (answer.status === 401) return window.location.reload()
+      if (!answer.ok) throw new Error(answer.status)
+      const viewers = await answer.json()
+      const ids = viewers.map(viewer => viewer.id)
+      for (const id of [...tabs.keys()]) if (id !== '' && !ids.includes(id)) removeTab(id)
+      for (const { id, name, detail, path, asked } of viewers) {
+        if (!tabs.has(id)) addTab(id, name, detail, path, `viewers/${id}/`)
+        const tab = tabs.get(id)
+        if (shown !== null && tab.asked !== asked) show(id)
+        tab.asked = asked
+      }
+      if (shown === null) show(tabs.has(location.hash.slice(1)) ? location.hash.slice(1) : '')
+      message.style.display = 'none'
+    } catch {
+      if (shown === null) show('')
+      message.textContent = 'PML Studio does not answer; trying again.'
+      message.style.display = 'block'
+    }
+  }
+
+  async function keepPolling () {
+    await poll()
+    setTimeout(keepPolling, 1000 * SECONDS_POLL)
+  }
+
+  const fullscreen = document.getElementById('fullscreen')
+  fullscreen.hidden = !document.fullscreenEnabled
+  fullscreen.onclick = () => document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen()
+
+  addTab('', 'PML Studio', '', '', 'window/')
+  keepPolling()
+</script>
+</body>
+</html>

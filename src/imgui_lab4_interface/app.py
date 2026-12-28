@@ -154,51 +154,16 @@ HINT_MOUNT = (
     else "in Files, Other Locations, connect to smb://lamella.biohpc.swmed.edu/project"
 )
 
-# rail pages: key, icon, name, subtitle
+# rail pages: key, icon, name
 PAGES = (
-    ("home", fa.ICON_FA_HOUSE, "Overview", ""),
-    (
-        "transfer",
-        fa.ICON_FA_CLOUD_ARROW_UP,
-        "Transfer",
-        "",
-    ),
-    (
-        "browse",
-        fa.ICON_FA_SITEMAP,
-        "Browse storage",
-        "",
-    ),
-    (
-        "recordings",
-        fa.ICON_FA_DATABASE,
-        "Lab4 recordings",
-        "",
-    ),
-    (
-        "results",
-        fa.ICON_FA_CHART_LINE,
-        "Results",
-        "",
-    ),
-    (
-        "processes",
-        fa.ICON_FA_LIST_CHECK,
-        "Processes",
-        "",
-    ),
-    (
-        "slices",
-        fa.ICON_FA_TABLE,
-        "Human slices",
-        "demo data",
-    ),
-    (
-        "settings",
-        fa.ICON_FA_GEAR,
-        "Settings",
-        "",
-    ),
+    ("home", fa.ICON_FA_HOUSE, "Overview"),
+    ("transfer", fa.ICON_FA_CLOUD_ARROW_UP, "Transfer"),
+    ("browse", fa.ICON_FA_SITEMAP, "Browse storage"),
+    ("recordings", fa.ICON_FA_DATABASE, "Lab4 recordings"),
+    ("results", fa.ICON_FA_CHART_LINE, "Results"),
+    ("processes", fa.ICON_FA_LIST_CHECK, "Processes"),
+    ("slices", fa.ICON_FA_TABLE, "Human slices"),
+    ("settings", fa.ICON_FA_GEAR, "Settings"),
 )
 # pages always in the rail, and pages that are off until turned on in Settings > Pages
 PAGES_FIXED = ("home", "settings")
@@ -541,6 +506,7 @@ class Lab4App:
         self.saved_lab4 = False
         # the sidecar beside the picked recording's data: its json, None when there is none, and why it cannot be read
         self.sidecar_lab4: Optional[dict] = None
+        self.show_metadata = False
         self.error_sidecar_lab4 = ""
         self.rewrite_sidecar = True
         # the sidecar to rewrite once a save lands: path and text
@@ -759,8 +725,7 @@ class Lab4App:
         if self.folders is None:
             return self.settings.destinations
         return [
-            [path, "your default Lab4 folder" if i == 0 else "your Lab4 folder"]
-            for i, path in enumerate(self.folders)
+            [path, "default" if i == 0 else ""] for i, path in enumerate(self.folders)
         ]
 
     def follow_folders(self) -> None:
@@ -770,13 +735,12 @@ class Lab4App:
             self.dest = self.folders[0]
 
     def folder_problems(self, path: str) -> list[str]:
-        """Why path cannot be written."""
+        """The reason path cannot be written, or nothing."""
         if is_writable(self.folders, path):
             return []
         if not self.folders:
             return [
-                "you have no Lab4 folder yet; sign in to the Lab4 website once to get one, "
-                "or ask an owner or superuser"
+                "you have no Lab4 folder; signing in to the Lab4 website makes the first one"
             ]
         return [f"{path} is not in one of your folders: {', '.join(self.folders)}"]
 
@@ -2321,14 +2285,24 @@ class Lab4App:
                 ["CSV", "*.csv"],
             )
 
+    def storage_state(self) -> tuple[imgui.ImVec4, str]:
+        """Color and word for the storage connection."""
+        if self.status is None:
+            return DIM, "checking"
+        if self.settings.backend == "mounted" and not self.settings.mount_root.strip():
+            return WARN, "not set up"
+        if self.status:
+            return ERROR, "unreachable"
+        return OK, "connected"
+
     def draw_header(self) -> None:
-        """Name, version, user and storage status."""
+        """Name, version, user and storage status; on the website the rail shows the last two."""
+        if self.hosted:
+            return
         em = imgui.get_font_size()
         imgui.dummy(imgui.ImVec2(0, 0.2 * em))
-        if not self.hosted:
-            # hello_imgui loads images only into a window of its own
-            hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
-            imgui.same_line(0, 0.5 * em)
+        hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
+        imgui.same_line(0, 0.5 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
         imgui.push_font(None, 1.5 * em)
         imgui.text_colored(ACCENT, "Studio")
@@ -2336,16 +2310,7 @@ class Lab4App:
         imgui.same_line(0, 0.6 * em)
         imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
         imgui.text_disabled(f"v{__version__}")
-        if self.status is None:
-            color, state = DIM, "checking"
-        elif (
-            self.settings.backend == "mounted" and not self.settings.mount_root.strip()
-        ):
-            color, state = WARN, "not set up"
-        elif self.status:
-            color, state = ERROR, "unreachable"
-        else:
-            color, state = OK, "connected"
+        color, state = self.storage_state()
         text = f"{fa.ICON_FA_CIRCLE}  {self.settings.backend}: {state}"
         text_user = f"{fa.ICON_FA_USER}  " + (
             self.user if self.schema is not None else "Sign in to Lab4"
@@ -2523,7 +2488,7 @@ class Lab4App:
         width = imgui.get_content_region_avail().x
         imgui.push_style_var(imgui.StyleVar_.button_text_align, imgui.ImVec2(0.0, 0.5))
         imgui.push_style_var(imgui.StyleVar_.frame_rounding, 5.0)
-        for key, icon, name, hint in PAGES:
+        for key, icon, name in PAGES:
             if not self.shows(key):
                 continue
             lit = key == self.page
@@ -2562,14 +2527,12 @@ class Lab4App:
         imgui.pop_style_var(2)
 
     def draw_content(self) -> None:
-        """Page title and subtitle, then the page."""
+        """Page title, then the page."""
         em = imgui.get_font_size()
-        key, icon, name, hint = next(page for page in PAGES if page[0] == self.page)
+        key, icon, name = next(page for page in PAGES if page[0] == self.page)
         imgui.push_font(None, 1.35 * em)
         imgui.text_colored(ACCENT, f"{icon}  {name}")
         imgui.pop_font()
-        if hint:
-            draw_wrapped(hint, DIM)
         imgui.separator()
         imgui.dummy(imgui.ImVec2(0, 0.4 * em))
         if key == "home":
@@ -2689,7 +2652,7 @@ class Lab4App:
         draw_hint(
             "edit these in Settings"
             if self.folders is None
-            else "your Lab4 folders; an owner or superuser changes them on the website"
+            else "a Lab4 owner or superuser edits these on the website"
         )
         if imgui.begin_table("##destinations", 2, flags):
             imgui.table_setup_column(
@@ -3011,7 +2974,7 @@ class Lab4App:
         elif self.dest_state == "exists":
             draw_wrapped(
                 f"{fa.ICON_FA_FOLDER}  goes to {dest}"
-                + (f"  ·  {presets[dest]}" if dest in presets else ""),
+                + (f"  ·  {presets[dest]}" if presets.get(dest) else ""),
                 PATH,
             )
         elif self.dest_state == "new":
@@ -3380,7 +3343,7 @@ class Lab4App:
                     )
                 imgui.end_table()
 
-        self.subsection("Extra fields", "saved in the metadata file, not in Lab4")
+        self.subsection("Extra fields", "saved in the metadata file only")
         remove = None
         for i, pair in enumerate(rec.extra):
             if imgui.small_button(f"{fa.ICON_FA_XMARK}##extra_{i}"):
@@ -3412,6 +3375,9 @@ class Lab4App:
         )
         imgui.pop_style_color()
         imgui.tree_pop()
+
+    def draw_other_viewers(self, path: str, kind: str) -> None:
+        """Buttons for the other viewers of the selected dataset; on the desktop, Open data lists them."""
 
     def draw_browse(self) -> None:
         """The folder listing with catalog info, the selected item's actions, and the metadata form."""
@@ -3475,7 +3441,8 @@ class Lab4App:
             | imgui.TableFlags_.scroll_y
             | imgui.TableFlags_.resizable
         )
-        height = max(8 * em, imgui.get_content_region_avail().y - 12 * em)
+        below = 12 * em if self.show_metadata or self.sidecar else 4.5 * em
+        height = max(8 * em, imgui.get_content_region_avail().y - below)
         if imgui.begin_table("##entries", 4, flags, imgui.ImVec2(0, height)):
             imgui.table_setup_scroll_freeze(0, 1)
             imgui.table_setup_column("name", imgui.TableColumnFlags_.width_stretch, 2.0)
@@ -3496,6 +3463,8 @@ class Lab4App:
             for entry in self.entries:
                 item = items.get(entry.name, {})
                 kind = item.get("kind")
+                if kind is None and not entry.is_dir:
+                    kind = classify_file(entry.name)
                 imgui.table_next_row()
                 imgui.table_next_column()
                 icon = fa.ICON_FA_FOLDER if entry.is_dir else fa.ICON_FA_FILE
@@ -3572,15 +3541,19 @@ class Lab4App:
                         if blockers
                         else f"register {self.recording.label()} in Lab4 with this file"
                     )
-            if item.get("kind"):
-                tool, _, description = KINDS[item["kind"]]
+            kind = item.get("kind")
+            if kind is None and is_file:
+                kind = classify_file(self.selected)
+            if kind is not None:
+                tool, _, description = KINDS[kind]
                 if has_lab4:
                     imgui.same_line()
                 if imgui.small_button(f"{fa.ICON_FA_EYE}  Open in {tool}"):
                     self.open_dataset(
-                        path=f"{self.path_browse.rstrip('/')}/{self.selected}",
-                        kind=item["kind"],
+                        path=path,
+                        kind=kind,
                     )
+                self.draw_other_viewers(path=path, kind=kind)
                 imgui.same_line()
                 imgui.text_disabled(description)
             if "sidecar" in self.futures:
@@ -3603,9 +3576,10 @@ class Lab4App:
                 )
                 imgui.pop_style_color()
         imgui.dummy(imgui.ImVec2(0, 0.4 * em))
-        if imgui.collapsing_header(
+        self.show_metadata = imgui.collapsing_header(
             f"{fa.ICON_FA_TAGS}  Metadata: {self.recording.label()}###browse_metadata"
-        ):
+        )
+        if self.show_metadata:
             self.draw_recording()
 
     def draw_lab4(self) -> None:
@@ -4309,7 +4283,7 @@ class Lab4App:
             "Pages to show in the rail. Beta pages are incomplete and start off.", DIM
         )
         imgui.dummy(imgui.ImVec2(0, 0.3 * imgui.get_font_size()))
-        for key, icon, name, hint in PAGES:
+        for key, icon, name in PAGES:
             if key in PAGES_FIXED:
                 continue
             changed, shown = imgui.checkbox(
@@ -4317,15 +4291,14 @@ class Lab4App:
             )
             if changed:
                 self.settings.pages[key] = shown
-            imgui.same_line()
             if key in PAGES_BETA:
-                imgui.text_colored(WARN, "beta")
                 imgui.same_line()
-            imgui.text_disabled(hint)
+                imgui.text_colored(WARN, "beta")
 
     def draw_slices(self) -> None:
         """The slices, patients and assays tables, then details and files for the picked row."""
         em = imgui.get_font_size()
+        imgui.text_disabled("demo data")
         if imgui.begin_tab_bar("##slice_tabs"):
             for table in COLUMNS:
                 flags = (
@@ -5107,7 +5080,7 @@ class Lab4App:
         draw_wrapped(
             "The folders Transfer offers."
             if self.folders is None
-            else "Signed in to Lab4, Transfer offers your Lab4 folders instead of these.",
+            else "Used while signed out of Lab4.",
             DIM,
         )
         remove = None
