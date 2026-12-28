@@ -127,6 +127,23 @@ Runs the window for everyone signed in to Lab4, on a machine with `/biohpc` moun
 python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host <address the lab4 server can reach>
 ```
 
+On lab-research it is a service, `deploy/lab4-studio.service`: its own account, half the cores, and nothing writable
+but `/biohpc` and its state. Pipeline runs keep going when it restarts.
+
+```bash
+sudo install -d -o "$USER" /opt/lab4-studio /opt/lab4-studio-python
+# the service cannot read home folders, where uv keeps its Pythons otherwise
+export UV_PYTHON_INSTALL_DIR=/opt/lab4-studio-python UV_PYTHON_PREFERENCE=only-managed
+curl -fsSL https://gitlab.com/losonczylab/pml_envs/-/raw/main/scripts/install.sh | PML_ENV_NAME=/opt/lab4-studio PML_EXTRAS=none PML_OPEN=0 bash
+source /opt/lab4-studio/.venv/bin/activate
+# the installer's locked versions can be older than the website needs
+uv pip install "imgui_lab4_interface @ git+https://github.com/FlynnOConnell/imgui_lab4_interface@main" \
+    "pml_utilities[server] @ git+https://github.com/FlynnOConnell/pml_utilities@main"
+sudo deploy/install_service.sh http://server.memorylongevity.org <address the lab4 server can reach>
+sudo systemctl enable --now lab4-studio
+journalctl -u lab4-studio -f
+```
+
 Select a file in Browse storage to open it in a tab: the Studio viewer (or double-click), the dashboard for a `.mesc`,
 the stack annotator for a Z-stack. A hidden tab keeps its program and draws nothing. masknmf and voltage results open
 only on the desktop. The dashboard and the annotator need pml_utilities newer than 4.1.1.

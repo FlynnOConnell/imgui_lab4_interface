@@ -1,0 +1,31 @@
+[Unit]
+Description=PML Studio for the Lab4 website
+Wants=network-online.target
+After=network-online.target remote-fs.target
+RequiresMountsFor=/biohpc
+
+[Service]
+User=lab4-studio
+EnvironmentFile=/etc/lab4-studio.env
+# one person's program must not take every core; the quota below holds everyone together to half the machine
+Environment=OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8 NUMBA_NUM_THREADS=8 LP_NUM_THREADS=8
+Environment=HOME=/var/lib/lab4-studio
+ExecStart=/opt/lab4-studio/.venv/bin/python -m imgui_lab4_interface.hosted serve --lab4 ${LAB4_ADDRESS} --host ${LISTEN_HOST} --state /var/lib/lab4-studio
+Restart=on-failure
+RestartSec=5
+# a restart leaves pipeline runs going; windows and viewers stop when the host is gone
+KillMode=process
+StateDirectory=lab4-studio
+StateDirectoryMode=0700
+Nice=10
+CPUQuota=6400%
+MemoryMax=400G
+TasksMax=8000
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/biohpc
+
+[Install]
+WantedBy=multi-user.target
