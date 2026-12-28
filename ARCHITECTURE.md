@@ -121,7 +121,8 @@ starts with its user's id, and `Host` answers for it only to that user.
 
 `confine.py` starts each viewer under Landlock: it reads `/biohpc`, the environment and the system's libraries, and
 writes in the user's folders, its own home (`<state>/<user>/viewers`) and `/dev`. The credentials in `<state>/<user>`
-are closed to it. A folder added to the user's list reaches viewers opened after that. On kernels before 6.2
+are closed to it. A viewer of a recording outside the user's folders runs with settings of its own
+(`viewers/.mbo_elsewhere`), whose save folder starts as `studio/` in the default folder. A folder added to the user's list reaches viewers opened after that. On kernels before 6.2
 (lab-research runs 5.15) Landlock does not stop a direct `truncate(2)` of a file outside; opening one to write is
 stopped on every version.
 

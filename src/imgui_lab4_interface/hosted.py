@@ -34,12 +34,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import Future
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import urlsplit
 
 import imgui_data_loader as idl
 from imgui_bundle import hello_imgui, imgui
+from imgui_bundle import icons_fontawesome_6 as fa
+from mbo_utilities.arrays.mesc import list_mesc_units
 from mbo_utilities.gui.canvas_server import (
     SESSION_KEY_ENV,
     SESSION_KEY_HEADER,
@@ -95,6 +99,19 @@ TIMEOUT_LAB4 = 10
 TIMEOUT_HOST = 10
 BYTES_REQUEST_MAX = 65536
 PAGE_TABS = DIR_ASSETS / "tabs.html"
+# viewer: the module that serves it with its first arguments, and its name in a tab
+VIEWERS = {
+    "studio": (("mbo_utilities.gui.studio_server",), ""),
+    "dashboard": (("mbo_utilities.gui.window_server", "dashboard"), "dashboard"),
+    "stack-annotate": (
+        ("mbo_utilities.gui.window_server", "stack-annotate"),
+        "annotation",
+    ),
+}
+# kinds of file that can be a Z-stack; a .mesc holds several, so its unit is asked for
+KINDS_STACK = ("mesc", "tiff", "zarr")
+# where work on a recording outside the user's folders is saved, in their default folder
+FOLDER_ELSEWHERE = "studio"
 # what a viewer reads besides /biohpc and its Python: libraries, drivers and their settings
 FOLDERS_SYSTEM = ("/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/sys")
 
@@ -110,6 +127,8 @@ class HostedApp(Lab4App):
 
     def __init__(self, mount_root: str, host: str):
         self.host = host
+        # the .mesc whose Z-stacks are offered, and their list once it is read
+        self.stacks: Optional[tuple[str, Future]] = None
         super().__init__(
             settings=Settings(
                 backend="mounted",
@@ -139,10 +158,53 @@ class HostedApp(Lab4App):
     def shows(self, key: str) -> bool:
         return key in PAGES_HOSTED
 
+    def draw_other_viewers(self, path: str, kind: str) -> None:
+        if kind == "mesc":
+            imgui.same_line()
+            if imgui.small_button(f"{fa.ICON_FA_CHART_LINE}  Dashboard"):
+                self.open_local(self.storage.local_path(path), kind, viewer="dashboard")
+        if kind not in KINDS_STACK:
+            return
+        imgui.same_line()
+        if imgui.small_button(f"{fa.ICON_FA_CUBE}  Annotate Z-stack"):
+            local = self.storage.local_path(path)
+            if kind == "mesc":
+                self.stacks = path, self.executor.submit(list_mesc_units, local)
+                imgui.open_popup("##stacks")
+            else:
+                self.open_local(local, kind, viewer="stack-annotate")
+        if imgui.begin_popup("##stacks"):
+            self.draw_stacks()
+            imgui.end_popup()
+
+    def draw_stacks(self) -> None:
+        """The Z-stacks of the .mesc asked about; picking one opens it in the annotator."""
+        path, listing = self.stacks
+        if not listing.done():
+            imgui.text_disabled("reading units...")
+            return
+        if listing.exception() is not None:
+            imgui.text(str(listing.exception()))
+            return
+        stacks = [unit for unit in listing.result() if unit["kind"] == "zstack"]
+        if not stacks:
+            imgui.text_disabled("no Z-stacks in this file")
+        for unit in stacks:
+            size = " x ".join(str(n) for n in unit["shape"][2:])
+            label = f"{unit['key']}   {size}   {unit['comment'] or ''}"
+            if imgui.selectable(label, False)[0]:
+                self.open_local(
+                    self.storage.local_path(path), "mesc", unit["key"], "stack-annotate"
+                )
+
     def open_local(
-        self, local: Path, kind: Optional[str], unit: Optional[str] = None
+        self,
+        local: Path,
+        kind: Optional[str],
+        unit: Optional[str] = None,
+        viewer: str = "studio",
     ) -> None:
-        """Ask the host to open local in a tab."""
+        """Ask the host to open local in a tab, in one of VIEWERS."""
         self.failed = True
         if kind is None or KINDS[kind][:2] != ("mbo", []):
             self.message = f"{local.name} opens only in PML Studio on your computer"
@@ -150,7 +212,12 @@ class HostedApp(Lab4App):
         request = urllib.request.Request(
             f"{self.host}/open",
             data=json.dumps(
-                {"path": str(local), "unit": unit, "folders": self.folders}
+                {
+                    "viewer": viewer,
+                    "path": str(local),
+                    "unit": unit,
+                    "folders": self.folders,
+                }
             ).encode(),
             headers={SESSION_KEY_HEADER: os.environ[SESSION_KEY_ENV]},
         )
@@ -229,6 +296,24 @@ class Caller(NamedTuple):
     username: str
 
 
+@dataclass
+class Viewer(Session):
+    """One viewer process; widget is its key in VIEWERS."""
+
+    unit: str = ""
+    # when its user last asked for it, so the tabs bring it forward
+    asked: float = 0.0
+
+    @property
+    def detail(self) -> str:
+        """The unit and the viewer, for a title after the file's name."""
+        return f"{self.unit.rpartition('/')[2]} {VIEWERS[self.widget][1]}".strip()
+
+    @property
+    def title(self) -> str:
+        return f"{self.name} {self.detail}".strip()
+
+
 def command_confined(
     command: list[str], mount_root: str, home: Path, folders: list[Path]
 ) -> list[str]:
@@ -263,8 +348,6 @@ class Host(Gateway):
     ):
         super().__init__(**options)
         self.max_viewers = max_viewers
-        # viewer: when its user last asked for it, so the tabs bring it forward
-        self.asked: dict[str, float] = {}
         self.lab4 = lab4.rstrip("/")
         self.mount_root = mount_root
         self.dir_state = dir_state
@@ -303,22 +386,30 @@ class Host(Gateway):
                 f"PML Studio is full: {self.max_sessions} windows and viewers are open on this server"
             )
 
-    def viewers(self, user: str) -> list[Session]:
+    def viewers(self, user: str) -> list[Viewer]:
         """The viewers user has open or that stopped with an error, oldest first."""
         return [
             s
             for s in self.sessions.values()
-            if s.id.startswith(f"{user}-") and s.proc.poll() not in ENDED[1:]
+            if isinstance(s, Viewer)
+            and s.id.startswith(f"{user}-")
+            and s.proc.poll() not in ENDED[1:]
         ]
 
     def open_viewer(
-        self, user: str, path: str, unit: Optional[str], folders: list[str]
-    ) -> Session:
+        self,
+        user: str,
+        viewer: str,
+        path: str,
+        unit: Optional[str],
+        folders: list[str],
+    ) -> Viewer:
         """
-        Start the Studio viewer on path for user, or return the one already on it.
+        Start a viewer on path for user, or return the one already on it.
 
         Args:
             user (str): Lab4 user id, the name of their folder in dir_state
+            viewer (str): Key in VIEWERS
             path (str): Local path below mount_root
             unit (str): Unit of a .mesc, else its first
             folders (list[str]): /biohpc folders the user can write in
@@ -329,8 +420,12 @@ class Host(Gateway):
             raise PermissionError(f"{local.name} is outside {ROOT}")
         opened = self.viewers(user)
         for session in opened:
-            if (session.path, session.widget) == (local, unit or ""):
-                self.asked[session.id] = time.time()
+            if (session.widget, session.path, session.unit) == (
+                viewer,
+                local,
+                unit or "",
+            ):
+                session.asked = time.time()
                 return session
         if len(opened) >= self.max_viewers:
             raise SessionLimitError(
@@ -347,10 +442,14 @@ class Host(Gateway):
         ]
         home = self.dir_state / user / "viewers"
         (home / "tmp").mkdir(mode=0o700, parents=True, exist_ok=True)
+        settings = home / ".mbo"
+        if writable and not any(local.is_relative_to(p) for p in writable):
+            settings = home / ".mbo_elsewhere"
+            self.save_elsewhere(settings, writable[0] / FOLDER_ELSEWHERE)
         name = f"{user}-{secrets.token_hex(4)}"
         port, key = _free_port(), os.urandom(24).hex()
         command = [
-            *(sys.executable, "-m", "mbo_utilities.gui.studio_server", str(local)),
+            *(sys.executable, "-m", *VIEWERS[viewer][0], str(local)),
             *("--port", str(port), "--parent-pid", str(os.getpid())),
             *(["--unit", unit] if unit else []),
         ]
@@ -366,15 +465,23 @@ class Host(Gateway):
                     **environment,
                     SESSION_KEY_ENV: key,
                     "HOME": str(home),
+                    "MBO_DIR": str(settings),
                     "TMPDIR": str(home / "tmp"),
                 },
                 cwd=home,
                 start_new_session=True,
             )
-        session = Session(name, local, unit or "", port, key, log, process)
+        session = Viewer(name, local, viewer, port, key, log, process)
+        session.unit, session.asked = unit or "", time.time()
         self.sessions[name] = session
-        self.asked[name] = time.time()
         return session
+
+    def save_elsewhere(self, settings: Path, folder: Path) -> None:
+        """Make folder the save folder in new mbo settings; settings that exist hold the user's own choice."""
+        path = settings / "settings" / "preferences.json"
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"options": {"roi_folder": str(folder)}}))
 
     def start(self, caller: Caller, credentials: dict) -> Session:
         """Start the caller's window process; the watcher marks it ready once it listens."""
@@ -513,8 +620,9 @@ class Host(Gateway):
             body = [
                 {
                     "id": s.id,
-                    "asked": self.asked[s.id],
-                    "name": " ".join([s.name, s.widget.rpartition("/")[2]]).strip(),
+                    "asked": s.asked,
+                    "name": s.name,
+                    "detail": s.detail,
                     "path": f"{ROOT}/{s.path.relative_to(Path(self.mount_root).resolve())}",
                 }
                 for s in opened.values()
@@ -528,20 +636,19 @@ class Host(Gateway):
                 return
             await self.stop(name, "closed")
             self.sessions.pop(name, None)
-            self.asked.pop(name, None)
             await _respond(send, 200, b"closed")
         elif opened[name].proc.poll() is not None:
             await self._status(
                 send,
                 500,
-                f"The viewer of {opened[name].name} stopped with an error",
+                f"{opened[name].title} stopped with an error",
                 "Close the tab and open it again.",
                 opened[name].log_tail(),
             )
         elif opened[name].state == "ready":
-            await self._canvas(send, opened[name].name)
+            await self._canvas(send, opened[name].title)
         else:
-            await self._status(send, 200, f"Opening {opened[name].name}")
+            await self._status(send, 200, f"Opening {opened[name].title}")
 
     async def _canvas(self, send, title: str) -> None:
         page = page_html(title, f"Connecting to {title} ...")

@@ -127,9 +127,12 @@ Runs the window for everyone signed in to Lab4, on a machine with `/biohpc` moun
 python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host <address the lab4 server can reach>
 ```
 
-Double-click a recording in Browse storage to open it in a tab. A hidden tab keeps its program and draws nothing.
+Select a file in Browse storage to open it in a tab: the Studio viewer (or double-click), the dashboard for a `.mesc`,
+the stack annotator for a Z-stack. A hidden tab keeps its program and draws nothing. masknmf and voltage results open
+only on the desktop. The dashboard and the annotator need a pml_utilities whose `window_server` lists them.
+
 Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kernel enforces this, so the machine needs
-Linux 5.13 or later. masknmf and voltage results open only on the desktop.
+Linux 5.13 or later. Work on a recording outside those folders is saved in `studio/` in the user's default folder.
 
 | option | default | limits |
 |--------|---------|--------|

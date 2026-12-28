@@ -10,7 +10,9 @@
   .tab { display: flex; align-items: center; border-radius: 5px 5px 0 0; background: #1c1c21; }
   .tab[aria-current=true] { background: #2f5580; }
   .tab button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 6px 10px;
-                max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                display: flex; gap: 6px; white-space: nowrap; }
+  .tab .name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+  .tab .detail { color: #aab; }
   .tab .close { padding: 6px 9px 6px 2px; color: #999; }
   .tab .close:hover { color: #fff; }
   .tab button:focus-visible { outline: 2px solid #6ab0ff; outline-offset: -2px; }
@@ -26,11 +28,16 @@
   const tabs = new Map()
   let shown = null
 
-  function addTab (id, name, title, address) {
+  function addTab (id, name, detail, title, address) {
     const tab = document.createElement('div')
     tab.className = 'tab'
     const label = document.createElement('button')
-    label.textContent = name
+    for (const [className, text] of [['name', name], ['detail', detail]]) {
+      const span = document.createElement('span')
+      span.className = className
+      span.textContent = text
+      if (text) label.append(span)
+    }
     label.title = title
     label.onclick = () => show(id)
     tab.append(label)
@@ -86,8 +93,8 @@
       const viewers = await answer.json()
       const ids = viewers.map(viewer => viewer.id)
       for (const id of [...tabs.keys()]) if (id !== '' && !ids.includes(id)) removeTab(id)
-      for (const { id, name, path, asked } of viewers) {
-        if (!tabs.has(id)) addTab(id, name, path, `viewers/${id}/`)
+      for (const { id, name, detail, path, asked } of viewers) {
+        if (!tabs.has(id)) addTab(id, name, detail, path, `viewers/${id}/`)
         const tab = tabs.get(id)
         if (shown !== null && tab.asked !== asked) show(id)
         tab.asked = asked
@@ -106,7 +113,7 @@
     setTimeout(keepPolling, 1000 * SECONDS_POLL)
   }
 
-  addTab('', 'PML Studio', 'Browse storage and Lab4 recordings', 'window/')
+  addTab('', 'PML Studio', '', '', 'window/')
   keepPolling()
 </script>
 </body>

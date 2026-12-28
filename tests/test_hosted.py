@@ -132,10 +132,11 @@ def test_the_window_writes_nowhere_until_its_folders_are_known(tmp_path, monkeyp
 @pytest.fixture
 def viewers(host, tmp_path, monkeypatch):
     """The host with three recordings on its /biohpc; a viewer it starts only sleeps, its command kept in started."""
-    started = []
+    started, homes = [], []
 
     def popen(command, **options):
         started.append(command)
+        homes.append(Path(options["env"]["MBO_DIR"]))
         options = {k: v for k, v in options.items() if k in ("stdout", "stderr")}
         sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
         return POPEN(sleep, start_new_session=True, **options)
@@ -144,7 +145,7 @@ def viewers(host, tmp_path, monkeypatch):
     (tmp_path / "data4" / "ann").mkdir(parents=True)
     for name in "abc":
         (tmp_path / "data4" / f"{name}.mesc").touch()
-    host.started_viewers = started
+    host.started_viewers, host.settings_viewers = started, homes
     yield host
     for session in host.sessions.values():
         session.proc.kill()
@@ -163,6 +164,7 @@ def request(host, path: str, cookie: str, method: str = "GET", **headers) -> Sen
 def test_a_viewer_writes_only_in_its_users_folders(viewers, tmp_path):
     viewers.open_viewer(
         "1",
+        "studio",
         str(tmp_path / "data4" / "a.mesc"),
         "MUnit_1",
         ["/biohpc/data4/ann", "/biohpc/data4/missing", "/biohpc", "/biohpc/../state"],
@@ -175,30 +177,61 @@ def test_a_viewer_writes_only_in_its_users_folders(viewers, tmp_path):
     ]
     assert command[-2:] == ["--unit", "MUnit_1"]
     with pytest.raises(PermissionError, match="outside /biohpc"):
-        viewers.open_viewer("1", "/etc/hostname", None, [])
+        viewers.open_viewer("1", "studio", "/etc/hostname", None, [])
 
 
 def test_a_recording_opens_once_and_viewers_are_limited(viewers, tmp_path):
     paths = [str(tmp_path / "data4" / f"{name}.mesc") for name in "abc"]
-    first = viewers.open_viewer("1", paths[0], None, [])
-    asked = viewers.asked[first.id]
-    assert viewers.open_viewer("1", paths[0], None, []) is first
-    assert viewers.asked[first.id] > asked
-    viewers.open_viewer("1", paths[1], None, [])
+    first = viewers.open_viewer("1", "studio", paths[0], None, [])
+    asked = first.asked
+    assert viewers.open_viewer("1", "studio", paths[0], None, []) is first
+    assert first.asked > asked
+    viewers.open_viewer("1", "studio", paths[1], None, [])
     with pytest.raises(hosted.SessionLimitError, match="close a tab first"):
-        viewers.open_viewer("1", paths[2], None, [])
-    assert viewers.open_viewer("2", paths[0], None, []) is not first
+        viewers.open_viewer("1", "studio", paths[2], None, [])
+    assert viewers.open_viewer("2", "studio", paths[0], None, []) is not first
+
+
+def test_work_on_anothers_recording_is_saved_in_the_users_folder(viewers, tmp_path):
+    (tmp_path / "data4" / "ann" / "own.mesc").touch()
+    for path in ("a.mesc", "ann/own.mesc"):
+        local = str(tmp_path / "data4" / path)
+        viewers.open_viewer("1", "studio", local, None, ["/biohpc/data4/ann"])
+    preferences = [
+        folder / "settings" / "preferences.json" for folder in viewers.settings_viewers
+    ]
+    assert json.loads(preferences[0].read_text()) == {
+        "options": {"roi_folder": str(tmp_path / "data4" / "ann" / "studio")}
+    }
+    assert not preferences[1].exists()
+
+
+def test_a_recording_opens_in_each_viewer(viewers, tmp_path):
+    path = str(tmp_path / "data4" / "a.mesc")
+    viewers.max_viewers = 3
+    titles = [
+        viewers.open_viewer("1", viewer, path, "MSession_0/MUnit_1", []).title
+        for viewer in hosted.VIEWERS
+    ]
+    assert titles == [
+        "a.mesc MUnit_1",
+        "a.mesc MUnit_1 dashboard",
+        "a.mesc MUnit_1 annotation",
+    ]
+    assert viewers.started_viewers[2][-8:-6] == ["stack-annotate", path]
 
 
 def test_a_viewer_answers_only_the_person_who_opened_it(viewers, tmp_path):
     path = str(tmp_path / "data4" / "a.mesc")
-    name = viewers.open_viewer("1", path, "MSession_0/MUnit_1", []).id
+    name = viewers.open_viewer("1", "studio", path, "MSession_0/MUnit_1", []).id
     (viewer,) = json.loads(request(viewers, "/viewers", "session=a")[1]["body"])
-    assert (viewer["id"], viewer["name"], viewer["path"]) == (
-        name,
-        "a.mesc MUnit_1",
-        "/biohpc/data4/a.mesc",
-    )
+    del viewer["asked"]
+    assert viewer == {
+        "id": name,
+        "name": "a.mesc",
+        "detail": "MUnit_1",
+        "path": "/biohpc/data4/a.mesc",
+    }
     assert json.loads(request(viewers, "/viewers", "session=b")[1]["body"]) == []
     page, close, site = f"/viewers/{name}/", f"/viewers/{name}/close", "http://lab4"
     assert request(viewers, page, "session=a")[0]["status"] == 200

@@ -3413,6 +3413,9 @@ class Lab4App:
         imgui.pop_style_color()
         imgui.tree_pop()
 
+    def draw_other_viewers(self, path: str, kind: str) -> None:
+        """Buttons for the other viewers of the selected dataset; on the desktop, Open data lists them."""
+
     def draw_browse(self) -> None:
         """The folder listing with catalog info, the selected item's actions, and the metadata form."""
         em = imgui.get_font_size()
@@ -3586,6 +3589,7 @@ class Lab4App:
                         path=path,
                         kind=kind,
                     )
+                self.draw_other_viewers(path=path, kind=kind)
                 imgui.same_line()
                 imgui.text_disabled(description)
             if "sidecar" in self.futures:
