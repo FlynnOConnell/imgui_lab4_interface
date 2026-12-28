@@ -150,6 +150,20 @@ class HostedApp(Lab4App):
     def shows(self, key: str) -> bool:
         return key in PAGES_HOSTED
 
+    def draw_rail(self) -> None:
+        """The pages, and the user and storage state at the bottom."""
+        super().draw_rail()
+        lines = 2 * imgui.get_text_line_height_with_spacing()
+        imgui.set_cursor_pos_y(
+            max(imgui.get_cursor_pos_y(), imgui.get_window_height() - lines)
+        )
+        user = self.user if self.schema is not None else "signed out"
+        imgui.text_disabled(f"{fa.ICON_FA_USER}  {user}")
+        color, state = self.storage_state()
+        imgui.text_colored(color, f"{fa.ICON_FA_CIRCLE}  {state}")
+        if self.status and imgui.is_item_hovered():
+            imgui.set_tooltip(self.status)
+
     def draw_other_viewers(self, path: str, kind: str) -> None:
         if kind == "mesc":
             imgui.same_line()

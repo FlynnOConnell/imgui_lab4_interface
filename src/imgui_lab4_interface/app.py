@@ -506,6 +506,7 @@ class Lab4App:
         self.saved_lab4 = False
         # the sidecar beside the picked recording's data: its json, None when there is none, and why it cannot be read
         self.sidecar_lab4: Optional[dict] = None
+        self.show_metadata = False
         self.error_sidecar_lab4 = ""
         self.rewrite_sidecar = True
         # the sidecar to rewrite once a save lands: path and text
@@ -2284,31 +2285,32 @@ class Lab4App:
                 ["CSV", "*.csv"],
             )
 
+    def storage_state(self) -> tuple[imgui.ImVec4, str]:
+        """Color and word for the storage connection."""
+        if self.status is None:
+            return DIM, "checking"
+        if self.settings.backend == "mounted" and not self.settings.mount_root.strip():
+            return WARN, "not set up"
+        if self.status:
+            return ERROR, "unreachable"
+        return OK, "connected"
+
     def draw_header(self) -> None:
-        """Name, version, user and storage status."""
+        """Name, version, user and storage status; on the website the rail shows the last two."""
+        if self.hosted:
+            return
         em = imgui.get_font_size()
         imgui.dummy(imgui.ImVec2(0, 0.2 * em))
-        if not self.hosted:
-            # the website names the page, and hello_imgui loads images only into its own window
-            hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
-            imgui.same_line(0, 0.5 * em)
-            imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
-            imgui.push_font(None, 1.5 * em)
-            imgui.text_colored(ACCENT, "Studio")
-            imgui.pop_font()
-            imgui.same_line(0, 0.6 * em)
-            imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
+        hello_imgui.image_from_asset(ASSET_SEAHORSE, imgui.ImVec2(0, 2.2 * em))
+        imgui.same_line(0, 0.5 * em)
+        imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.3 * em)
+        imgui.push_font(None, 1.5 * em)
+        imgui.text_colored(ACCENT, "Studio")
+        imgui.pop_font()
+        imgui.same_line(0, 0.6 * em)
+        imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + 0.45 * em)
         imgui.text_disabled(f"v{__version__}")
-        if self.status is None:
-            color, state = DIM, "checking"
-        elif (
-            self.settings.backend == "mounted" and not self.settings.mount_root.strip()
-        ):
-            color, state = WARN, "not set up"
-        elif self.status:
-            color, state = ERROR, "unreachable"
-        else:
-            color, state = OK, "connected"
+        color, state = self.storage_state()
         text = f"{fa.ICON_FA_CIRCLE}  {self.settings.backend}: {state}"
         text_user = f"{fa.ICON_FA_USER}  " + (
             self.user if self.schema is not None else "Sign in to Lab4"
@@ -3439,7 +3441,8 @@ class Lab4App:
             | imgui.TableFlags_.scroll_y
             | imgui.TableFlags_.resizable
         )
-        height = max(8 * em, imgui.get_content_region_avail().y - 12 * em)
+        below = 12 * em if self.show_metadata or self.sidecar else 4.5 * em
+        height = max(8 * em, imgui.get_content_region_avail().y - below)
         if imgui.begin_table("##entries", 4, flags, imgui.ImVec2(0, height)):
             imgui.table_setup_scroll_freeze(0, 1)
             imgui.table_setup_column("name", imgui.TableColumnFlags_.width_stretch, 2.0)
@@ -3573,9 +3576,10 @@ class Lab4App:
                 )
                 imgui.pop_style_color()
         imgui.dummy(imgui.ImVec2(0, 0.4 * em))
-        if imgui.collapsing_header(
+        self.show_metadata = imgui.collapsing_header(
             f"{fa.ICON_FA_TAGS}  Metadata: {self.recording.label()}###browse_metadata"
-        ):
+        )
+        if self.show_metadata:
             self.draw_recording()
 
     def draw_lab4(self) -> None:
