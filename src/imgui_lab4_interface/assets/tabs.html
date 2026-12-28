@@ -6,8 +6,11 @@
 <style>
   html, body { margin: 0; height: 100%; background: #141418; color: #ddd; font: 13px system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
-  #tabs { display: flex; gap: 2px; padding: 4px 4px 0; background: #0d0d10; overflow-x: auto; }
-  #tabs:not(:has(.tab + .tab)) { display: none; }
+  #bar { display: flex; background: #0d0d10; }
+  #tabs { display: flex; flex: 1; gap: 2px; padding: 4px 4px 0; overflow-x: auto; scrollbar-width: thin; }
+  #fullscreen { font: 20px system-ui, sans-serif; color: #ccc; background: none; border: 0; cursor: pointer; padding: 0 12px; }
+  #fullscreen:hover { color: #fff; }
+  #fullscreen:focus-visible { outline: 2px solid #6ab0ff; outline-offset: -2px; }
   .tab { display: flex; align-items: center; border-radius: 5px 5px 0 0; background: #1c1c21; }
   .tab[aria-current=true] { background: #2f5580; }
   .tab button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 6px 10px;
@@ -22,7 +25,10 @@
 </style>
 </head>
 <body>
-<nav id="tabs"></nav>
+<div id="bar">
+  <nav id="tabs"></nav>
+  <button id="fullscreen" title="Full screen" aria-label="Full screen">⛶</button>
+</div>
 <div id="message" role="status"></div>
 <script>
   const SECONDS_POLL = 1
@@ -113,6 +119,12 @@
     await poll()
     setTimeout(keepPolling, 1000 * SECONDS_POLL)
   }
+
+  const fullscreen = document.getElementById('fullscreen')
+  fullscreen.hidden = !document.fullscreenEnabled
+  fullscreen.onclick = () => document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen()
 
   addTab('', 'PML Studio', '', '', 'window/')
   keepPolling()
