@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -9,11 +10,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from test_transfer_page import settle
 
 pytest.importorskip("mbo_utilities.gui.window_server")
 pytest.importorskip("uvicorn")
 
-from imgui_lab4_interface import hosted
+from imgui_lab4_interface import hosted, staging
+from imgui_lab4_interface.database import Schema
 from imgui_lab4_interface.hosted import Caller, Host, HostedApp
 
 USERS = {"session=a": (1, "ann"), "session=b": (2, "bo")}
@@ -192,18 +195,60 @@ def test_a_recording_opens_once_and_viewers_are_limited(viewers, tmp_path):
     assert viewers.open_viewer("2", "studio", paths[0], None, []) is not first
 
 
-def test_work_on_anothers_recording_is_saved_in_the_users_folder(viewers, tmp_path):
+def test_every_viewer_saves_in_the_staging_folder(viewers, tmp_path):
     (tmp_path / "data4" / "ann" / "own.mesc").touch()
-    for path in ("a.mesc", "ann/own.mesc"):
+    folders, state = ["/biohpc/data4/ann"], tmp_path / "state" / "1"
+    settings = state / "viewers" / ".mbo" / "settings" / "preferences.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"options": {"roi_autosave": False}, "x": 1}))
+    for path, folder in (("a.mesc", "staging"), ("ann/own.mesc", "work/new")):
         local = str(tmp_path / "data4" / path)
-        viewers.open_viewer("1", "studio", local, None, ["/biohpc/data4/ann"])
-    preferences = [
-        folder / "settings" / "preferences.json" for folder in viewers.settings_viewers
+        chosen = f"/biohpc/data4/ann/{folder}"
+        viewers.open_viewer("1", "studio", local, None, folders, chosen)
+        root = tmp_path / "data4" / "ann" / folder
+        assert root.is_dir()
+        assert json.loads(settings.read_text()) == {
+            "options": {"roi_autosave": False, "roi_folder": str(root)},
+            "x": 1,
+        }
+    assert viewers.settings_viewers == [state / "viewers" / ".mbo"] * 2
+    items = staging.read_opened(state)
+    assert list(items.values()) == [
+        "/biohpc/data4/a.mesc",
+        "/biohpc/data4/ann/own.mesc",
     ]
-    assert json.loads(preferences[0].read_text()) == {
-        "options": {"roi_folder": str(tmp_path / "data4" / "ann" / "studio")}
-    }
-    assert not preferences[1].exists()
+    assert [folder.rpartition("/")[0] for folder in items] == [
+        "/biohpc/data4/ann/staging",
+        "/biohpc/data4/ann/work/new",
+    ]
+
+
+def test_a_recording_goes_on_where_it_has_staged_work(viewers, tmp_path):
+    folders, state = ["/biohpc/data4/ann"], tmp_path / "state" / "1"
+    settings = state / "viewers" / ".mbo" / "settings" / "preferences.json"
+    old, new = "/biohpc/data4/ann/staging", "/biohpc/data4/ann/new"
+    local = str(tmp_path / "data4" / "a.mesc")
+    viewers.max_viewers = 4
+    viewers.open_viewer("1", "studio", local, None, folders, old)
+    options = json.loads(settings.read_text())["options"]
+    assert options["roi_autosave"]
+    (item,) = staging.read_opened(state)
+    (tmp_path / item.removeprefix("/biohpc/")).mkdir()
+    for name, root in (("a", "staging"), ("b", "new")):
+        local = str(tmp_path / "data4" / f"{name}.mesc")
+        viewers.open_viewer("1", "dashboard", local, None, folders, new)
+        options = json.loads(settings.read_text())["options"]
+        assert options["roi_folder"] == str(tmp_path / "data4" / "ann" / root)
+
+
+def test_staging_outside_the_users_folders_opens_nothing(viewers, tmp_path):
+    local = str(tmp_path / "data4" / "a.mesc")
+    for folder in ("/biohpc/data4/bo", "/biohpc/data4/ann/../bo", "/biohpc/data4/ann"):
+        with pytest.raises(PermissionError, match="not in one of your Lab4 folders"):
+            viewers.open_viewer(
+                "1", "studio", local, None, ["/biohpc/data4/ann"], folder
+            )
+    assert viewers.started_viewers == []
 
 
 def test_a_recording_opens_in_each_viewer(viewers, tmp_path):
@@ -258,3 +303,41 @@ def test_only_a_window_opens_viewers(viewers):
             viewers, "/open", "session=a", "POST", **{hosted.SESSION_KEY_HEADER: key}
         )
         assert sent[0]["status"] == 403
+
+
+def test_the_staging_page_lists_keeps_and_deletes(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMGUI_LAB4_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LAB4_SECRETS_PATH", str(tmp_path / "missing.json"))
+    mount = tmp_path / "mount"
+    recording = mount / "data4" / "ann" / "own.mesc"
+    recording.parent.mkdir(parents=True)
+    recording.touch()
+    app = HostedApp(mount_root=str(mount), host="http://127.0.0.1:1")
+    folders = ["/biohpc/data4/ann"]
+    app.schema = Schema("ann", {}, {}, [], [], folders, "/biohpc/data4/other")
+    app.follow_folders()
+    # a staging folder outside the user's folders is not used
+    assert app.folder_staging == "/biohpc/data4/ann/staging"
+    item = staging.item_folder(recording, mount / "data4" / "ann" / "staging")
+    item.mkdir(parents=True)
+    (item / "t.csv").write_text("x")
+    os.utime(item / "t.csv", (1e9, 1e9))
+    staging.record_item(
+        tmp_path / "home",
+        f"{app.folder_staging}/{item.name}",
+        "/biohpc/data4/ann/own.mesc",
+    )
+    app.list_staging()
+    settle(app)
+    app.confirm_keep(app.items[0])
+    app.confirm["run"](*app.confirm["args"])
+    settle(app)
+    assert app.message == "copied to /biohpc/data4/ann/own_processed"
+    assert app.items[0].kept
+    app.confirm_delete(app.items[0])
+    assert "Viewers then" not in " ".join(app.confirm["lines"])
+    app.confirm["run"](*app.confirm["args"])
+    settle(app)
+    assert app.items == []
+    assert (mount / "data4" / "ann" / "own_processed" / "t.csv").exists()
+    app.close()

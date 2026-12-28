@@ -127,12 +127,40 @@ Runs the window for everyone signed in to Lab4, on a machine with `/biohpc` moun
 python -m imgui_lab4_interface.hosted serve --lab4 http://<lab4 address> --host <address the lab4 server can reach>
 ```
 
+On lab-research it is a service, `deploy/lab4-studio.service`: its own account, half the cores, and nothing writable
+but `/biohpc` and its state. Pipeline runs keep going when it restarts.
+
+```bash
+sudo install -d -o "$USER" /opt/lab4-studio /opt/lab4-studio-python
+# the service cannot read home folders, where uv keeps its Pythons otherwise
+export UV_PYTHON_INSTALL_DIR=/opt/lab4-studio-python UV_PYTHON_PREFERENCE=only-managed
+curl -fsSL https://gitlab.com/losonczylab/pml_envs/-/raw/main/scripts/install.sh | PML_ENV_NAME=/opt/lab4-studio PML_EXTRAS=none PML_OPEN=0 bash
+source /opt/lab4-studio/.venv/bin/activate
+# the installer's locked versions can be older than the website needs
+uv pip install "imgui_lab4_interface @ git+https://github.com/FlynnOConnell/imgui_lab4_interface@main" \
+    "pml_utilities[server] @ git+https://github.com/FlynnOConnell/pml_utilities@main"
+sudo deploy/install_service.sh http://server.memorylongevity.org <address the lab4 server can reach>
+sudo systemctl enable --now lab4-studio
+journalctl -u lab4-studio -f
+```
+
 Select a file in Browse storage to open it in a tab: the Studio viewer (or double-click), the dashboard for a `.mesc`,
 the stack annotator for a Z-stack. A hidden tab keeps its program and draws nothing. masknmf and voltage results open
 only on the desktop. The dashboard and the annotator need pml_utilities newer than 4.1.1.
 
 Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kernel enforces this, so the machine needs
-Linux 5.13 or later. Work on a recording outside those folders is saved in `studio/` in the user's default folder.
+Linux 5.13 or later.
+
+ROIs, figures and pipeline runs are saved in the user's staging folder, `staging/` in their default folder until they
+pick another under Account on the website. The Staging page lists each recording with work in it.
+
+| button | effect |
+|--------|--------|
+| Keep | copies new and changed files to `<recording>_processed` beside the recording, or to the default folder when the recording is not in one of the user's folders |
+| Delete | deletes the staged copy; kept files stay |
+
+Viewers read staging first, then `<recording>_processed`. Deleting the staged copy of someone else's recording therefore
+hides its kept work from viewers. ROIs are saved as they are drawn unless the user turns autosave off.
 
 | option | default | limits |
 |--------|---------|--------|
@@ -156,6 +184,7 @@ Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
 | `launched.json` | programs the Studio started, for Processes |
 | `opened.json` | paths opened from Open data |
 | `jobs.json` | submitted processing jobs |
+| `staged.json` | on the website: each folder in staging and its recording |
 
 ## Development database
 
