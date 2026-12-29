@@ -758,10 +758,11 @@ class Host(Gateway):
         path_credentials.write_text(json.dumps(credentials))
         port, key = _free_port(), os.urandom(24).hex()
         log = folder / "window.log"
+        address = "127.0.0.1" if self.host == "0.0.0.0" else self.host
         command = [
             *(sys.executable, "-m", "imgui_lab4_interface.hosted", "window"),
             *("--port", str(port), "--biohpc", self.mount_root),
-            *("--studio", f"http://127.0.0.1:{self.port}"),
+            *("--studio", f"http://{address}:{self.port}"),
             *("--parent-pid", str(os.getpid())),
         ]
         environment = {
