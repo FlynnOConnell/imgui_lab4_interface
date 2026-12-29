@@ -152,7 +152,7 @@ Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kern
 Linux 5.13 or later.
 
 ROIs, figures and pipeline runs are saved in the user's staging folder, `staging/` in their default folder until they
-pick another under Account on the website. The Staging page lists each recording with work in it.
+pick another under Profile & credentials on the website. The Staging page lists each recording with work in it.
 
 | button | effect |
 |--------|--------|

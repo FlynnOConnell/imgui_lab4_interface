@@ -225,7 +225,7 @@ class HostedApp(Lab4App):
         imgui.text(self.folder_staging)
         if imgui.is_item_hovered():
             idl.wrapped_tooltip(
-                "Viewers save here. Change the folder in Account on the Lab4 website; viewers opened after that use it."
+                "Viewers save here. Change the folder in Profile & credentials on the Lab4 website; viewers opened after that use it."
             )
         if self.error_staging:
             draw_wrapped(self.error_staging, ERROR)
