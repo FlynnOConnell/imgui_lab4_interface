@@ -120,6 +120,14 @@ def test_settings_round_trip_ignores_unknown(tmp_path):
     assert (settings.backend, settings.ssh_host) == ("ssh", "me@host")
 
 
+def test_a_saved_masknmf_command_loads_as_fastophys(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"command_masknmf": "masknmf"}))
+    assert Settings.load(path).command_masknmf == "fastophys"
+    path.write_text(json.dumps({"command_masknmf": "/env/bin/masknmf"}))
+    assert Settings.load(path).command_masknmf == "/env/bin/masknmf"
+
+
 def test_mounted_base_maps_biohpc_paths_under_the_root(tmp_path):
     (tmp_path / "data2" / "M231").mkdir(parents=True)
     storage = MountedStorage(str(tmp_path), "/biohpc")

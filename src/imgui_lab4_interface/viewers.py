@@ -15,7 +15,7 @@ from imgui_lab4_interface.resources import record_launch
 # is a Settings field and an entry here, then KINDS entries for what it opens.
 VIEWERS = {
     "mbo": ("command_mbo", "Studio viewer"),
-    "masknmf": ("command_masknmf", "masknmf viewer"),
+    "masknmf": ("command_masknmf", "fastophys viewer"),
 }
 
 FLAGS_DETACHED = (
@@ -29,7 +29,7 @@ def command(
     settings: Settings, kind: str, local: Path, unit: Optional[str] = None
 ) -> list[str]:
     """
-    The command line that opens a dataset of kind at local, e.g. ["masknmf", "view", "<path>"]; unit opens one unit of a
+    The command line that opens a dataset of kind at local, e.g. ["fastophys", "view", "<path>"]; unit opens one unit of a
     .mesc, e.g. "MSession_0/MUnit_3", where mbo would otherwise ask which.
     """
     tool, args, _ = KINDS[kind]
@@ -59,7 +59,7 @@ def command_open(
 
 def resolve(command: str) -> Optional[str]:
     """
-    command's executable: the running environment's scripts folder first, so mbo and masknmf come from the
+    command's executable: the running environment's scripts folder first, so mbo and fastophys come from the
     environment lab4 was installed with, then PATH; None when neither has it.
     """
     return shutil.which(command, path=str(Path(sys.executable).parent)) or shutil.which(
