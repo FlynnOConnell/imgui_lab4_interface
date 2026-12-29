@@ -178,7 +178,7 @@ OPENERS = (
         "Auto",
         None,
         [],
-        "the viewer for what the path holds: masknmf for masknmf results and ROICaT runs, the Studio for the rest",
+        "the viewer for what the path holds: fastophys for masknmf results and ROICaT runs, the Studio for the rest",
     ),
     ("Studio", "mbo", [], "imaging data, and suite2p and vnoiser results"),
     (
@@ -212,7 +212,7 @@ OPENERS = (
         ".mesc files: each unit's ROI traces as figures for slides",
     ),
     (
-        "masknmf",
+        "fastophys",
         "masknmf",
         ["view"],
         "masknmf demixing and classification results, and ROICaT tracking",
@@ -4084,7 +4084,7 @@ class Lab4App:
                         self.open_on(run["storage"], run["path"], viewer)
                     if imgui.is_item_hovered():
                         idl.wrapped_tooltip(
-                            "open in masknmf view" if viewer else "open the folder"
+                            "open in fastophys view" if viewer else "open the folder"
                         )
                     if run["log"]:
                         imgui.same_line()
@@ -5186,12 +5186,12 @@ class Lab4App:
         if self.begin_form("viewers"):
             self.row("mbo")
             _, s.command_mbo = imgui.input_text_with_hint("##mbo", "mbo", s.command_mbo)
-            self.row("masknmf")
+            self.row("fastophys")
             _, s.command_masknmf = imgui.input_text_with_hint(
-                "##masknmf", "masknmf", s.command_masknmf
+                "##fastophys", "fastophys", s.command_masknmf
             )
             imgui.end_table()
-        for name, command in (("mbo", s.command_mbo), ("masknmf", s.command_masknmf)):
+        for name, command in (("mbo", s.command_mbo), ("fastophys", s.command_masknmf)):
             found = shutil.which(command)
             imgui.text_colored(OK if found else WARN, f"{name}: {found or 'not found'}")
 

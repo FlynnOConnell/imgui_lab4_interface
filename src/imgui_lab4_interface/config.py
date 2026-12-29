@@ -50,7 +50,7 @@ class Settings:
         ssh_host (str): ssh alias or user@host of a machine with /biohpc mounted, keys already set up
         destinations (list): [path, description] pairs offered on Transfer
         command_mbo (str): mbo executable, on PATH or a full path
-        command_masknmf (str): masknmf executable, on PATH or a full path
+        command_masknmf (str): fastophys executable (masknmf before its rename), on PATH or a full path
         processing_host (str): ssh alias or user@host of a BioHPC login node, where jobs are submitted
         partition (str): SLURM partition with GPUs
         gres (str): GPUs per job, e.g. gpu:1; empty for none
@@ -73,7 +73,7 @@ class Settings:
         default_factory=lambda: [list(d) for d in DESTINATIONS]
     )
     command_mbo: str = "mbo"
-    command_masknmf: str = "masknmf"
+    command_masknmf: str = "fastophys"
     processing_host: str = "biohpc"
     partition: str = ""
     gres: str = "gpu:1"
@@ -94,6 +94,9 @@ class Settings:
         except (OSError, ValueError):
             return cls()
         names = {f.name for f in dataclasses.fields(cls)}
+        # the old default, saved before masknmf became fastophys
+        if loaded.get("command_masknmf") == "masknmf":
+            loaded["command_masknmf"] = "fastophys"
         return cls(**{k: v for k, v in loaded.items() if k in names})
 
     def save(self, path: Optional[Path] = None) -> None:
