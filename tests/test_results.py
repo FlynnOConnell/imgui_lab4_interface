@@ -41,7 +41,9 @@ UNITS = {
 }
 
 
-def manifest(status: str, data: str, started: str = "20261023T005441") -> str:
+def manifest(
+    status: str, data: str, started: str = "20261023T005441", writer: str = "masknmf"
+) -> str:
     run = {
         "command": "masknmf run --frame-rate 500",
         "started": started,
@@ -49,7 +51,7 @@ def manifest(status: str, data: str, started: str = "20261023T005441") -> str:
     }
     return json.dumps(
         {
-            "masknmf_version": "0.4",
+            f"{writer}_version": "0.4",
             "pipeline": "one-photon-culture",
             "run": run,
             "inputs": {"data": {"path": data}},
@@ -82,7 +84,7 @@ def machines(tmp_path):
             "data/runs/20261023T005441_one-photon-culture/results.hdf5": 10,
             "data/runs/20261023T005441_one-photon-culture/summary.png": 5,
             "data/runs/20261023T010000_one-photon-culture/config.json": manifest(
-                "failed", f"/data/{REC}/{REC}.mesc", "20261023T010000"
+                "failed", f"/data/{REC}/{REC}.mesc", "20261023T010000", "fastophys"
             ),
             "data/runs/20261023T010000_one-photon-culture/20261023T010000_one-photon-culture.log": "step 1\nValueError: no frames\n",
             "data/runs/notes/config.json": json.dumps({"other": "tool"}),

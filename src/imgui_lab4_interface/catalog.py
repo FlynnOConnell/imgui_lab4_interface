@@ -195,7 +195,8 @@ def read_runs(
     storage: Storage, folders: list[str], logs: dict[str, str]
 ) -> list[tuple]:
     """
-    Runs rows for the folders whose config.json is a masknmf run manifest, with the last error line of failed runs.
+    Runs rows for the folders whose config.json is a masknmf or fastophys run manifest, with the last error line of
+    failed runs.
 
     logs maps a folder to its first .log file.
     """
@@ -207,7 +208,10 @@ def read_runs(
         except ValueError:
             # a running pipeline can be mid-write; the next scan picks it up
             continue
-        if not isinstance(body, dict) or "masknmf_version" not in body:
+        if (
+            not isinstance(body, dict)
+            or not {"fastophys_version", "masknmf_version"} & body.keys()
+        ):
             continue
         run = body.get("run") if isinstance(body.get("run"), dict) else {}
         data = (body.get("inputs") or {}).get("data") or {}
