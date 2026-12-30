@@ -70,6 +70,7 @@ from imgui_lab4_interface.app import (
     draw_wrapped,
     format_time,
     human_bytes,
+    square_corners,
 )
 from imgui_lab4_interface.catalog import KINDS, classify_local
 from imgui_lab4_interface.config import Settings, data_dir
@@ -83,14 +84,6 @@ PAGE_STAGING = ("staging", fa.ICON_FA_BOX_ARCHIVE, "Staging")
 SIZE_FONT = 15.0
 SIZE_CANVAS = (1280, 800)
 FONTS = ("fonts/DroidSans.ttf", "fonts/Font_Awesome_6_Free-Solid-900.otf")
-ROUNDINGS = (
-    "child_rounding",
-    "frame_rounding",
-    "grab_rounding",
-    "popup_rounding",
-    "scrollbar_rounding",
-    "tab_rounding",
-)
 PORT = 8810
 # the person's name, given to their window
 NAME_ENV = "LAB4_STUDIO_NAME"
@@ -491,8 +484,7 @@ def style_window() -> None:
     style = imgui.get_style()
     for color in range(imgui.Col_.count):
         style.set_color_(color, theme.color_(color))
-    for name in ROUNDINGS:
-        setattr(style, name, getattr(theme, name))
+    square_corners()
     style.set_color_(imgui.Col_.window_bg, imgui.ImVec4(*THEME.bg))
 
 
