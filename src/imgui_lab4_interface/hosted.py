@@ -92,6 +92,8 @@ ROUNDINGS = (
     "tab_rounding",
 )
 PORT = 8810
+# the person's name, given to their window
+NAME_ENV = "LAB4_STUDIO_NAME"
 # pml_utilities puts its badges bottom right, over the window's own buttons; the connection badge has a
 # button only while disconnected, and shows only then
 STYLE_PAGE = (
@@ -366,7 +368,8 @@ class HostedApp(Lab4App):
         imgui.set_cursor_pos_y(
             max(imgui.get_cursor_pos_y(), imgui.get_window_height() - lines)
         )
-        user = self.user if self.schema is not None else "signed out"
+        name = os.environ.get(NAME_ENV) or self.user
+        user = name if self.schema is not None else "signed out"
         imgui.text_disabled(f"{fa.ICON_FA_USER}  {user}")
         color, state = self.storage_state()
         imgui.text_colored(color, f"{fa.ICON_FA_CIRCLE}  {state}")
@@ -515,7 +518,7 @@ class Caller(NamedTuple):
     """A signed-in Lab4 user."""
 
     user_id: int
-    username: str
+    name: str
 
 
 @dataclass
@@ -614,7 +617,8 @@ class Host(Gateway):
             caller = None
             if answer["authenticated"]:
                 user = answer["user"]
-                caller = Caller(int(user["gitlabUserId"]), user["username"])
+                name = user.get("displayName") or user["username"]
+                caller = Caller(int(user["gitlabUserId"]), name)
             self.callers[key] = caller, now + SECONDS_CALLER
         return self.callers[key][0], cookie
 
@@ -768,12 +772,13 @@ class Host(Gateway):
         environment = {
             **os.environ,
             SESSION_KEY_ENV: key,
+            NAME_ENV: caller.name,
             "IMGUI_LAB4_HOME": str(folder),
             "LAB4_SECRETS_PATH": str(path_credentials),
         }
         process = start_process(command, log, environment)
         session = Session(
-            str(caller.user_id), Path(caller.username), "", port, key, log, process
+            str(caller.user_id), Path(caller.name), "", port, key, log, process
         )
         self.sessions[session.id] = session
         return session
