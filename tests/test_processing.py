@@ -131,7 +131,7 @@ def test_processing_runs_each_mesc_and_returns_their_folders(tmp_path):
     for mesc in mescs:
         mesc.write_bytes(b"")
     run = Processing(str(fake_mbo(tmp_path)), mescs, tmp_path / "logs" / "run.log")
-    assert run.run() == [tmp_path / "a_processed", tmp_path / "b_processed"]
+    assert run.run() == ([tmp_path / "a_processed", tmp_path / "b_processed"], [])
     assert (run.done, run.fraction) == (2, 1.0)
     written = tmp_path / "a_processed" / "vnoiser" / "results.txt"
     assert written.read_text().split() == vnoiser_command("mbo", mescs[0])[1:]
@@ -139,14 +139,13 @@ def test_processing_runs_each_mesc_and_returns_their_folders(tmp_path):
 
 
 @skip_windows
-def test_a_failed_run_stops_before_the_next_mesc(tmp_path):
+def test_a_failed_mesc_is_named_and_the_next_one_still_runs(tmp_path):
     mescs = [tmp_path / "a.mesc", tmp_path / "b.mesc"]
     for mesc in mescs:
         mesc.write_bytes(b"")
     run = Processing(str(fake_mbo(tmp_path, 3)), mescs, tmp_path / "run.log")
-    with pytest.raises(RuntimeError, match=r"stopped on a\.mesc \(exit 3\)"):
-        run.run()
-    assert run.done == 0 and not (tmp_path / "b_processed").exists()
+    assert run.run() == ([], ["a.mesc (exit 3)", "b.mesc (exit 3)"])
+    assert run.done == 2
 
 
 def processing_app(tmp_path, monkeypatch, exit_code: int = 0):
@@ -183,12 +182,13 @@ def test_each_mesc_is_sent_with_its_processed_folder(tmp_path, monkeypatch):
 
 
 @skip_windows
-def test_a_failed_run_sends_nothing(tmp_path, monkeypatch):
+def test_a_mesc_vnoiser_fails_on_is_sent_without_its_results(tmp_path, monkeypatch):
     app = processing_app(tmp_path, monkeypatch, exit_code=2)
     send(app)
-    assert app.failed and "stopped on scan.mesc (exit 2)" in app.message
-    assert app.message.endswith("nothing sent")
-    assert not (tmp_path / "mount" / "data2" / "M231" / "scan.mesc").exists()
+    assert app.failed and "vnoiser failed on scan.mesc (exit 2)" in app.message
+    sent = tmp_path / "mount" / "data2" / "M231"
+    assert (sent / "scan.mesc").is_file()
+    assert not (sent / "scan_processed").exists()
 
 
 def test_processing_needs_a_mesc_and_mbo(tmp_path, monkeypatch):

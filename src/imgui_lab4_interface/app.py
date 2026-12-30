@@ -548,6 +548,8 @@ class Lab4App:
         self.mesc_for: Optional[tuple] = None
         self.mesc: list[tuple[Path, str]] = []
         self.processing: Optional[Processing] = None
+        # the .mesc the last processing could not finish, named when the transfer ends
+        self.processing_failed: list[str] = []
         self.path_browse = (
             self.settings.destinations[0][0] if self.settings.destinations else "/"
         )
@@ -1928,7 +1930,13 @@ class Lab4App:
                     if error is None
                     else str(error)
                 )
-                self.failed = error is not None
+                if self.processing_failed:
+                    self.message += (
+                        f"; vnoiser failed on {', '.join(self.processing_failed)}, sent without results "
+                        f"(log in {data_dir() / 'processing'})"
+                    )
+                self.failed = error is not None or bool(self.processing_failed)
+                self.processing_failed = []
                 self.dest_checked = ""
                 if error is None:
                     self.transfer = None
@@ -1939,16 +1947,13 @@ class Lab4App:
                     self.message = f"{error}; nothing sent"
                     self.transfer = None
                 else:
+                    done, self.processing_failed = future.result()
                     # a folder source already holds the processed folders inside it
                     folders = [s for s in self.transfer.sources if s.is_dir()]
                     self.transfer.alongside = [
-                        f
-                        for f in future.result()
-                        if not any(f.is_relative_to(s) for s in folders)
+                        f for f in done if not any(f.is_relative_to(s) for s in folders)
                     ]
-                    self.message = (
-                        f"vnoiser ran on {len(self.processing.mescs)} .mesc; sending"
-                    )
+                    self.message = f"vnoiser ran on {len(done)} .mesc; sending"
                     self.submit("transfer", self.transfer.run)
                 self.processing = None
             elif name == "mesc":
@@ -2996,7 +3001,8 @@ class Lab4App:
         draw_wrapped(
             "Each scan is registered with fastophys unless it has a registration file, then vnoiser writes its "
             f"traces and events (mbo vnoiser --recommended --register), all in <name>{processing.SUFFIX_PROCESSED} "
-            "beside the .mesc, which is sent with it. A session takes minutes on a laptop CPU.",
+            "beside the .mesc, which is sent with it. A session takes minutes on a laptop CPU. A .mesc vnoiser "
+            "fails on is sent without its results.",
             DIM,
         )
 

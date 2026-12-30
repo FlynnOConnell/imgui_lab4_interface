@@ -136,14 +136,16 @@ class Processing:
     def fraction(self) -> float:
         return self.done / len(self.mescs) if self.mescs else 0.0
 
-    def run(self) -> list[Path]:
+    def run(self) -> tuple[list[Path], list[str]]:
         """
-        Process every .mesc; the processed folders that exist afterwards.
+        Process every .mesc, going on past one that fails: the processed folders of those it finished, and a line
+        per .mesc it did not.
 
         Raises:
-            RuntimeError: When a command fails or the run is cancelled; the .mesc after it are not processed
+            RuntimeError: When the run is cancelled
         """
         self.log.parent.mkdir(parents=True, exist_ok=True)
+        folders, failed = [], []
         with self.log.open("a", encoding="utf-8") as out:
             for mesc in self.mescs:
                 if self.cancelled:
@@ -156,16 +158,15 @@ class Processing:
                     command, stdout=out, stderr=subprocess.STDOUT
                 )
                 code = self.process.wait()
-                if code != 0:
-                    reason = "cancelled" if self.cancelled else f"exit {code}"
-                    raise RuntimeError(
-                        f"mbo vnoiser stopped on {mesc.name} ({reason}); see {self.log}"
-                    )
+                if self.cancelled:
+                    raise RuntimeError("processing cancelled")
                 self.done += 1
+                if code != 0:
+                    failed.append(f"{mesc.name} (exit {code})")
+                elif processed_folder(mesc).is_dir():
+                    folders.append(processed_folder(mesc))
         self.current = ""
-        return [
-            folder for folder in map(processed_folder, self.mescs) if folder.is_dir()
-        ]
+        return folders, failed
 
     def cancel(self) -> None:
         """Stop the command running now and skip the rest."""
