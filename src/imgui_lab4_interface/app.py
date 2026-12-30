@@ -50,7 +50,7 @@ from imgui_lab4_interface.database import (
     Schema,
     secrets_path,
 )
-from imgui_lab4_interface.processing import Asap7Params, Job, MescUnit
+from imgui_lab4_interface.processing import Processing
 from imgui_lab4_interface.shortcut import DIR_ASSETS
 from imgui_lab4_interface.slices import (
     ADMIN,
@@ -68,7 +68,6 @@ from imgui_lab4_interface.storage import (
     SIDECAR_SUFFIX,
     Entry,
     Mount,
-    SshStorage,
     Storage,
     Transfer,
     destination_state,
@@ -117,15 +116,6 @@ WIDTH_RAIL_EM = 13
 WIDTH_CAPTION_EM = 9
 WIDTH_LOGIN_EM = 22
 TITLE_PICKER = "Choose destination"
-NUMBER_JOBS_SHOWN = 8
-STATES_FAILED = (
-    "FAILED",
-    "CANCELLED",
-    "TIMEOUT",
-    "OUT_OF_MEMORY",
-    "NODE_FAIL",
-    "PREEMPTED",
-)
 # how often Results checks whether another process, e.g. lab4-scan, changed the catalog
 SECONDS_WATCH = 3.0
 # how often Processes re-reads CPU, memory, GPU and process use while it is shown
@@ -321,17 +311,6 @@ def draw_run_counts(runs: list[dict]) -> None:
         imgui.text_colored(COLORS_RUN.get(status, DIM), str(n))
         if imgui.is_item_hovered():
             idl.wrapped_tooltip(f"{n} {status or 'no status'}")
-
-
-def read_mesc(sources: list[Path]) -> list[tuple[str, str, list[MescUnit] | str]]:
-    """(local path, destination path, units or error) for each .mesc in sources."""
-    found = []
-    for local, relative in processing.find_mesc(sources):
-        try:
-            found.append((str(local), relative, processing.list_units(local)))
-        except OSError as e:
-            found.append((str(local), relative, f"cannot read its units: {e}"))
-    return found
 
 
 def measure(sources: list[Path]) -> list[tuple[Path, int]]:
@@ -543,17 +522,12 @@ class Lab4App:
         self.attach = True
         self.recording = lab4.Recording()
         self.transfer: Optional[Transfer] = None
-        # processing: on or off, the sources the .mesc list was read for, and each .mesc's units or error
+        # processing before the transfer: on or off, the sources the .mesc list was found for, the .mesc found
+        # (local path, path under the destination), and the run going on
         self.process = False
-        self.params = Asap7Params()
         self.mesc_for: Optional[tuple] = None
-        self.mesc: list[tuple[str, str, list[MescUnit] | str]] = []
-        self.chosen: set[tuple[str, str]] = set()
-        # jobs to submit once the transfer lands, jobs submitted, and their states
-        self.pending: list[Job] = []
-        self.pending_params = Asap7Params()
-        self.jobs = processing.load_jobs()
-        self.job_states: dict[str, str] = {}
+        self.mesc: list[tuple[Path, str]] = []
+        self.processing: Optional[Processing] = None
         self.path_browse = (
             self.settings.destinations[0][0] if self.settings.destinations else "/"
         )
@@ -1343,11 +1317,14 @@ class Lab4App:
         }
         self.submit("download", download, self.storage, remote, cached, self.fetch)
 
-    def send(self, transfer: Transfer, pending: list[Job], params: Asap7Params) -> None:
+    def send(self, transfer: Transfer, run: Optional[Processing]) -> None:
+        """Start the transfer, or first the processing whose folders the transfer then sends along."""
         self.transfer = transfer
-        self.pending = pending
-        self.pending_params = params
-        self.submit("transfer", transfer.run)
+        self.processing = run
+        if run is None:
+            self.submit("transfer", transfer.run)
+        else:
+            self.submit("process", run.run)
 
     def delete_rows(self, table: str, ids: list[int]) -> None:
         try:
@@ -1933,44 +1910,26 @@ class Lab4App:
                 if error is None:
                     self.transfer = None
                     self.browse(path=self.path_browse)
-                if error is None and self.pending:
-                    self.message += (
-                        f"; submitting {len(self.pending)} processing job(s)"
-                    )
-                    self.submit(
-                        "process",
-                        processing.submit,
-                        self.run_remote,
-                        copy.deepcopy(self.settings),
-                        self.pending,
-                        self.pending_params,
-                        self.storage,
-                    )
-                else:
-                    self.pending = []
             elif name == "process":
-                self.jobs = processing.load_jobs()
                 self.failed = error is not None
-                if error is None:
-                    ids = [job["job_id"] for job in future.result()]
-                    self.message = f"submitted job(s) {', '.join(ids)} on {self.settings.partition}"
+                if error is not None:
+                    self.message = f"{error}; nothing sent"
+                    self.transfer = None
                 else:
-                    waiting = sum(job["job_id"] is None for job in self.jobs)
-                    self.message = f"{waiting} job(s) not submitted ({error}); retry with Submit under step 4"
-                self.pending = []
+                    # a folder source already holds the processed folders inside it
+                    folders = [s for s in self.transfer.sources if s.is_dir()]
+                    self.transfer.alongside = [
+                        f
+                        for f in future.result()
+                        if not any(f.is_relative_to(s) for s in folders)
+                    ]
+                    self.message = (
+                        f"vnoiser ran on {len(self.processing.mescs)} .mesc; sending"
+                    )
+                    self.submit("transfer", self.transfer.run)
+                self.processing = None
             elif name == "mesc":
                 self.mesc = [] if error is not None else future.result()
-                keys = {
-                    (local, unit.key)
-                    for local, _, units in self.mesc
-                    if isinstance(units, list)
-                    for unit in units
-                }
-                self.chosen &= keys
-            elif name == "states":
-                self.job_states = {} if error is not None else future.result()
-                self.message = f"job states: {error}" if error is not None else ""
-                self.failed = error is not None
             elif name == "dest_check":
                 _, state = (None, str(error)) if error is not None else future.result()
                 if self.dest_checked == self.destination():
@@ -2011,51 +1970,12 @@ class Lab4App:
                 self.store.record_selection(idl.DialogResult(paths=chosen))
             self.picker = None
 
-    def run_remote(self, command: str) -> str:
-        """Run a shell command on the processing ssh host."""
-        return SshStorage(self.settings.processing_host).run(command)
-
     def read_mesc(self) -> None:
-        """Read the .mesc units in the sources, once per list of sources."""
+        """Find the .mesc in the sources, once per list of sources."""
         sources = tuple(self.sources)
         if sources != self.mesc_for and "mesc" not in self.futures:
             self.mesc_for = sources
-            self.submit("mesc", read_mesc, [Path(s) for s in sources])
-
-    def jobs_to_send(self) -> list[Job]:
-        """One Job per chosen unit."""
-        dest = self.destination()
-        when = datetime.now()
-        jobs = []
-        for local, relative, units in self.mesc:
-            if not isinstance(units, list):
-                continue
-            mesc = f"{dest}/{relative}"
-            jobs += [
-                Job(local, mesc, unit.key, processing.dir_save(mesc, unit.key, when))
-                for unit in units
-                if (local, unit.key) in self.chosen
-            ]
-        return jobs
-
-    def submit_waiting(self) -> None:
-        """Submit jobs that failed to submit earlier."""
-        waiting = [job for job in self.jobs if job["job_id"] is None]
-        if waiting and "process" not in self.futures:
-            self.message = ""
-            self.submit(
-                "process",
-                processing.submit_waiting,
-                self.run_remote,
-                copy.deepcopy(self.settings),
-                waiting,
-                self.storage,
-            )
-
-    def check_jobs(self) -> None:
-        ids = [job["job_id"] for job in self.jobs[-NUMBER_JOBS_SHOWN:]]
-        if ids and "states" not in self.futures:
-            self.submit("states", processing.job_states, self.run_remote, ids)
+            self.submit("mesc", processing.find_mesc, [Path(s) for s in sources])
 
     def open_picker(self, folders: bool) -> None:
         if self.picker is not None:
@@ -2159,27 +2079,21 @@ class Lab4App:
 
     def process_problems(self) -> list[str]:
         """Why processing cannot run."""
-        found = []
-        if not self.settings.partition.strip():
-            found.append("set a GPU partition in Settings > Processing")
         if "mesc" in self.futures or self.mesc_for != tuple(self.sources):
-            found.append("reading .mesc units...")
-        elif not self.mesc:
-            found.append("no .mesc files in the sources")
-        elif not self.chosen:
-            found.append("pick units to process")
-        base = "/" + self.settings.mount_base.strip("/")
-        if not self.destination().startswith(f"{base}/"):
-            found.append(f"destination must be under {base} to process")
-        return found + self.params.problems()
+            return ["looking for .mesc files..."]
+        if not self.mesc:
+            return ["no .mesc files in the sources"]
+        if viewers.resolve(self.settings.command_mbo) is None:
+            return [
+                f"{self.settings.command_mbo} not found; set it in Settings > Viewers"
+            ]
+        return []
 
     def label_action(self) -> Optional[str]:
         if self.page == "transfer":
             label = f"{fa.ICON_FA_CLOUD_ARROW_UP}  Send {len(self.sources)} item{'' if len(self.sources) == 1 else 's'}"
             return label + (
-                f", process {len(self.chosen)} unit{'' if len(self.chosen) == 1 else 's'}"
-                if self.process
-                else ""
+                f", run vnoiser on {len(self.mesc)} .mesc" if self.process else ""
             )
         if self.page == "browse":
             return f"{fa.ICON_FA_TAGS}  Attach metadata"
@@ -2204,7 +2118,11 @@ class Lab4App:
             lines.append("Overwrite is on: existing files are replaced.")
         else:
             lines.append("Stops if any of these already exist.")
-        lines.append("Local files are only read.")
+        lines.append(
+            "Local files are only read, apart from the processed folders vnoiser writes beside each .mesc."
+            if self.process
+            else "Local files are only read."
+        )
         transfer = Transfer(
             self.storage,
             [source for source, _ in sized],
@@ -2212,12 +2130,18 @@ class Lab4App:
             metadata,
             self.overwrite,
         )
-        pending = self.jobs_to_send() if self.process else []
-        if pending:
-            lines.append(
-                f"Then submits {len(pending)} processing job(s) on {self.settings.partition}."
+        run = None
+        if self.process:
+            run = Processing(
+                viewers.resolve(self.settings.command_mbo) or self.settings.command_mbo,
+                [local for local, _ in self.mesc],
+                data_dir() / "processing" / f"{datetime.now():%Y%m%d_%H%M%S}.log",
             )
-        args = (transfer, pending, copy.deepcopy(self.params))
+            lines.append(
+                f"First registers and runs vnoiser on {len(self.mesc)} .mesc here, then sends each one's "
+                f"<name>{processing.SUFFIX_PROCESSED} folder with it."
+            )
+        args = (transfer, run)
         self.confirm = {
             "title": "Send to BioHPC?",
             "lines": lines,
@@ -3001,14 +2925,28 @@ class Lab4App:
 
         imgui.dummy(imgui.ImVec2(0, 0.6 * em))
         self.step(
-            4, "Processing", "run the ASAP7 spine pipeline on BioHPC after the transfer"
+            4,
+            "Processing",
+            "register and run vnoiser on each .mesc before the transfer; its results go with it",
         )
-        _, self.process = imgui.checkbox("Process .mesc units overnight", self.process)
+        _, self.process = imgui.checkbox(
+            "Run vnoiser on the .mesc files first", self.process
+        )
         if self.process:
             self.draw_processing()
-        self.draw_jobs()
 
-        if self.transfer is not None:
+        if self.processing is not None:
+            imgui.dummy(imgui.ImVec2(0, 0.6 * em))
+            run = self.processing
+            imgui.progress_bar(
+                run.fraction,
+                imgui.ImVec2(-1, 1.3 * em),
+                f"vnoiser {run.done} / {len(run.mescs)} .mesc",
+            )
+            draw_wrapped(f"{run.current or 'starting'}; log in {run.log}", DIM)
+            if imgui.button(f"{fa.ICON_FA_XMARK}  Cancel##processing"):
+                run.cancel()
+        elif self.transfer is not None:
             imgui.dummy(imgui.ImVec2(0, 0.6 * em))
             running = "transfer" in self.futures
             done = f"{human_bytes(self.transfer.done)} / {human_bytes(self.transfer.total)}"
@@ -3024,163 +2962,20 @@ class Lab4App:
                     self.message = ""
 
     def draw_processing(self) -> None:
-        """Unit picker for each .mesc, then the pipeline settings."""
-        em = imgui.get_font_size()
+        """The .mesc vnoiser runs on, and what it writes."""
         self.read_mesc()
         if "mesc" in self.futures:
-            imgui.text_disabled("reading .mesc units...")
+            imgui.text_disabled("looking for .mesc files...")
         elif not self.mesc:
             draw_wrapped("No .mesc files in the sources.", DIM)
-        for local, relative, units in self.mesc:
+        for _, relative in self.mesc:
             imgui.text_colored(PATH, f"{fa.ICON_FA_FILE}  {relative}")
-            if isinstance(units, str):
-                draw_wrapped(units, ERROR)
-                continue
-            runnable = [u for u in units if processing.is_runnable(u, self.params)]
-            flags = (
-                imgui.TableFlags_.row_bg
-                | imgui.TableFlags_.borders_inner_h
-                | imgui.TableFlags_.sizing_stretch_prop
-            )
-            if runnable and imgui.begin_table(f"##units_{local}", 5, flags):
-                imgui.table_setup_column(
-                    "##pick", imgui.TableColumnFlags_.width_fixed, 1.6 * em
-                )
-                imgui.table_setup_column(
-                    "unit", imgui.TableColumnFlags_.width_fixed, 11 * em
-                )
-                imgui.table_setup_column(
-                    "frames", imgui.TableColumnFlags_.width_fixed, 5 * em
-                )
-                imgui.table_setup_column(
-                    "length", imgui.TableColumnFlags_.width_fixed, 8 * em
-                )
-                imgui.table_setup_column(
-                    "comment", imgui.TableColumnFlags_.width_stretch
-                )
-                imgui.table_headers_row()
-                for unit in runnable:
-                    key = (local, unit.key)
-                    imgui.table_next_row()
-                    imgui.table_next_column()
-                    ticked, on = imgui.checkbox(
-                        f"##{local}_{unit.key}", key in self.chosen
-                    )
-                    if ticked:
-                        self.chosen = self.chosen | {key} if on else self.chosen - {key}
-                    imgui.table_next_column()
-                    imgui.text(unit.key)
-                    imgui.table_next_column()
-                    imgui.text(str(unit.frames))
-                    imgui.table_next_column()
-                    imgui.text(f"{unit.seconds:.0f} s at {unit.fs:.0f} Hz")
-                    imgui.table_next_column()
-                    imgui.text_disabled(unit.comment)
-                imgui.end_table()
-            hidden = len(units) - len(runnable)
-            if hidden:
-                imgui.text_disabled(
-                    f"{hidden} unit(s) hidden: not a movie, or too few frames"
-                )
-        self.subsection(
-            "Pipeline",
-            "mbo asap7 (asap7_spine_pipeline_detrend.ipynb); defaults match the notebook",
-        )
-        params = self.params
-        if self.begin_form("asap7"):
-            self.row("channel")
-            _, params.channel = imgui.input_int("##channel", params.channel)
-            self.row("first frame")
-            _, params.first_frame = imgui.input_int(
-                "##first_frame", params.first_frame, 50
-            )
-            self.row("MAD threshold")
-            _, params.mad_correlation_threshold = imgui.input_float(
-                "##mad", params.mad_correlation_threshold, 0.05, 0.1, "%.2f"
-            )
-            self.row("detrend window")
-            _, params.detrend_window_s = imgui.input_float(
-                "##detrend", params.detrend_window_s, 0.05, 0.1, "%.2f s"
-            )
-            imgui.end_table()
-        partition = self.settings.partition or "(no partition set)"
         draw_wrapped(
-            f"One job per unit on {partition} via ssh {self.settings.processing_host}, after the transfer finishes. "
-            f"Results go to <folder>/{processing.NAME_RESULTS}/<unit>_detrend_<time> beside the .mesc."
-            + (
-                f" Emails {self.settings.email} when each ends."
-                if self.settings.email
-                else ""
-            ),
+            "Each scan is registered with fastophys unless it has a registration file, then vnoiser writes its "
+            f"traces and events (mbo vnoiser --recommended --register), all in <name>{processing.SUFFIX_PROCESSED} "
+            "beside the .mesc, which is sent with it. A session takes minutes on a laptop CPU.",
             DIM,
         )
-
-    def draw_jobs(self) -> None:
-        """Recent jobs and their SLURM state."""
-        if not self.jobs:
-            return
-        em = imgui.get_font_size()
-        self.subsection(
-            "Submitted",
-            f"last {NUMBER_JOBS_SHOWN} jobs from this machine, newest first",
-        )
-        imgui.same_line()
-        imgui.begin_disabled("states" in self.futures)
-        if imgui.small_button(f"{fa.ICON_FA_ARROWS_ROTATE}  Check"):
-            self.check_jobs()
-        imgui.end_disabled()
-        waiting = sum(job["job_id"] is None for job in self.jobs)
-        if waiting:
-            imgui.same_line()
-            imgui.begin_disabled(
-                "process" in self.futures or not self.settings.partition.strip()
-            )
-            if imgui.small_button(f"{fa.ICON_FA_PLAY}  Submit {waiting} waiting"):
-                self.submit_waiting()
-            imgui.end_disabled()
-        flags = (
-            imgui.TableFlags_.row_bg
-            | imgui.TableFlags_.borders_inner_h
-            | imgui.TableFlags_.sizing_stretch_prop
-        )
-        if imgui.begin_table("##jobs", 4, flags):
-            imgui.table_setup_column("job", imgui.TableColumnFlags_.width_fixed, 5 * em)
-            imgui.table_setup_column(
-                "unit", imgui.TableColumnFlags_.width_fixed, 11 * em
-            )
-            imgui.table_setup_column(
-                "state", imgui.TableColumnFlags_.width_fixed, 10 * em
-            )
-            imgui.table_setup_column("results", imgui.TableColumnFlags_.width_stretch)
-            for job in reversed(self.jobs[-NUMBER_JOBS_SHOWN:]):
-                imgui.table_next_row()
-                imgui.table_next_column()
-                imgui.text(job["job_id"] or "-")
-                imgui.table_next_column()
-                imgui.text(job["unit"])
-                imgui.table_next_column()
-                state = (
-                    self.job_states.get(job["job_id"], "")
-                    if job["job_id"]
-                    else "waiting to submit"
-                )
-                color = (
-                    OK
-                    if state.startswith("COMPLETED")
-                    else ERROR
-                    if state.split(" ")[0] in STATES_FAILED
-                    else WARN
-                    if not job["job_id"]
-                    else TEXT
-                )
-                imgui.text_colored(color, state or "not checked")
-                imgui.table_next_column()
-                imgui.text_disabled(job["dir_save"])
-                if imgui.is_item_hovered():
-                    idl.wrapped_tooltip(
-                        f"{job['mesc']}\nchosen {job['chosen_at']}, submitted {job['submitted_at'] or 'not yet'}"
-                    )
-            imgui.end_table()
 
     def subsection(self, title: str, hint: str) -> None:
         """A small heading inside a step, with a (?) hint."""
@@ -4149,7 +3944,6 @@ class Lab4App:
                 ("Machines", self.draw_machines),
                 ("Viewers", self.draw_viewers),
                 ("Pages", self.draw_pages_settings),
-                ("Processing", self.draw_processing_settings),
                 ("Environment", self.draw_environment),
             )
             for name, draw in tabs:
@@ -5047,6 +4841,10 @@ class Lab4App:
                     "BioHPC path of the mount root, e.g. /biohpc",
                     s.mount_base,
                 )
+                self.row(f"{s.mount_base} on nodes")
+                _, s.cluster_root = imgui.input_text_with_hint(
+                    "##cluster_root", "the share's path on BioHPC nodes", s.cluster_root
+                )
             else:
                 self.row("host")
                 _, s.ssh_host = imgui.input_text_with_hint(
@@ -5194,45 +4992,6 @@ class Lab4App:
         for name, command in (("mbo", s.command_mbo), ("fastophys", s.command_masknmf)):
             found = shutil.which(command)
             imgui.text_colored(OK if found else WARN, f"{name}: {found or 'not found'}")
-
-    def draw_processing_settings(self) -> None:
-        """SLURM job settings."""
-        s = self.settings
-        draw_wrapped(
-            "Jobs are submitted over ssh with your keys. To set up BioHPC, see hpc/asap7/README.md in pml_utilities.",
-            DIM,
-        )
-        if self.begin_form("processing"):
-            self.row("ssh host")
-            _, s.processing_host = imgui.input_text_with_hint(
-                "##phost",
-                "ssh alias or user@host of a BioHPC login node",
-                s.processing_host,
-            )
-            self.row("partition")
-            _, s.partition = imgui.input_text_with_hint(
-                "##partition", "a SLURM partition with GPUs", s.partition
-            )
-            self.row("GPUs")
-            _, s.gres = imgui.input_text_with_hint("##gres", "gpu:1", s.gres)
-            self.row("email")
-            _, s.email = imgui.input_text_with_hint(
-                "##email", "emailed when a job ends; empty for none", s.email
-            )
-            self.row("pipeline folder")
-            _, s.dir_asap7 = imgui.input_text_with_hint(
-                "##dir_asap7", "~/repos/pml_utilities/hpc/asap7", s.dir_asap7
-            )
-            self.row(f"{s.mount_base} is")
-            _, s.cluster_root = imgui.input_text_with_hint(
-                "##cluster_root", "the share's path on BioHPC nodes", s.cluster_root
-            )
-            imgui.end_table()
-        draw_wrapped(
-            f"~/ is your BioHPC home. Jobs see {s.mount_base}/data2 as "
-            f"{s.cluster_root.rstrip('/')}/data2.",
-            DIM,
-        )
 
     def draw_footer(self, dialog: idl.FileDialog) -> None:
         """Status on the left; Sign out, Quit and the page action on the right."""

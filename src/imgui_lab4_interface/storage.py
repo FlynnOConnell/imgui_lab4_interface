@@ -686,6 +686,7 @@ class Transfer:
         dest (str): BioHPC folder, made when missing; its parent must exist
         metadata (dict | None): Written as <name>.lab4.json beside each source
         overwrite (bool): Replace existing files instead of stopping
+        alongside (list[Path]): Sent like the sources but without a sidecar, e.g. a .mesc's processed folder
     """
 
     def __init__(
@@ -695,9 +696,11 @@ class Transfer:
         dest: str,
         metadata: Optional[dict],
         overwrite: bool,
+        alongside: Optional[list[Path]] = None,
     ):
         self.storage = storage
         self.sources = sources
+        self.alongside = alongside or []
         self.dest = dest.rstrip("/")
         self.metadata = metadata
         self.overwrite = overwrite
@@ -716,7 +719,7 @@ class Transfer:
         if not self.overwrite and self.storage.exists(self.dest):
             names_taken = {entry.name for entry in self.storage.listdir(self.dest)}
         plan = []
-        for source in self.sources:
+        for source in [*self.sources, *self.alongside]:
             target = f"{self.dest}/{source.name}"
             if source.name in names_taken:
                 raise FileExistsError(
@@ -724,6 +727,7 @@ class Transfer:
                 )
             if (
                 self.metadata is not None
+                and source in self.sources
                 and f"{source.name}{SIDECAR_SUFFIX}" in names_taken
             ):
                 raise FileExistsError(
