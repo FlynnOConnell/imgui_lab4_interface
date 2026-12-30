@@ -40,9 +40,9 @@
   `from_lab4` fill one back from a sidecar or Lab4 rows.
 - `database.py`: `Credentials`, `Lab4Database` (sign-in, `schema`, `register`, `recordings`, `contents`, `update`,
   `add`) and `Schema`, the tables as they are now.
-- `processing.py`: `list_units` reads a `.mesc`'s units with h5py, `sbatch_command` builds one job per unit running
-  `pml_utilities/hpc/asap7/run_asap7.sh`, and `submit` checks the files landed whole first. Jobs are kept in
-  `jobs.json`.
+- `processing.py`: `list_units` reads a `.mesc`'s units with h5py, and `Processing` runs
+  `mbo vnoiser --recommended --register` on each `.mesc` before a transfer, whose `alongside` then sends each one's
+  `<name>_processed/` folder.
 - `config.py`: `Settings`, including `machines`, the computers Results catalogs, and `data_dir()`.
 
 ## Threads

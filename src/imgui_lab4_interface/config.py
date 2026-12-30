@@ -51,11 +51,6 @@ class Settings:
         destinations (list): [path, description] pairs offered on Transfer
         command_mbo (str): mbo executable, on PATH or a full path
         command_masknmf (str): fastophys executable (masknmf before its rename), on PATH or a full path
-        processing_host (str): ssh alias or user@host of a BioHPC login node, where jobs are submitted
-        partition (str): SLURM partition with GPUs
-        gres (str): GPUs per job, e.g. gpu:1; empty for none
-        email (str): SLURM mail address; empty for none
-        dir_asap7 (str): BioHPC folder holding run_asap7.sh; ~/ is the BioHPC home
         cluster_root (str): Where mount_base is on BioHPC nodes
         machines (list): Computers whose results the Results page catalogs. Each is a dict: name; reach, one of
             REACHES; host, the ssh alias or user@host; mount_root, the local folder showing the machine's
@@ -74,11 +69,6 @@ class Settings:
     )
     command_mbo: str = "mbo"
     command_masknmf: str = "fastophys"
-    processing_host: str = "biohpc"
-    partition: str = ""
-    gres: str = "gpu:1"
-    email: str = ""
-    dir_asap7: str = "~/repos/pml_utilities/hpc/asap7"
     cluster_root: str = "/project/OBI/OBI_faculty/Losonczy_lab/shared"
     machines: list = dataclasses.field(default_factory=lambda: [this_computer()])
     pages: dict = dataclasses.field(default_factory=dict)

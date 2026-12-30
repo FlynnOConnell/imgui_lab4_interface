@@ -51,10 +51,7 @@ uv run studio   # or lab4
    - *Machines*: the computers Results catalogs (this one, lab machines, home computers). Each is reached as
      *this computer*, *mounted here* (a local folder showing one of its folders, e.g. `~/pml-w1` showing
      `/home/fo`), or *ssh* (listed only), with the folders to catalog in its own paths.
-   - *Viewers*: the `mbo` and `masknmf` commands, on `PATH` or full paths.
-   - *Processing*: the ssh host jobs are submitted through (a BioHPC login node, `biohpc` by default), GPU
-     partition, GPUs, email, and the pipeline folder
-     (`~/repos/pml_utilities/hpc/asap7`; see its README).
+   - *Viewers*: the `mbo` and `fastophys` commands, on `PATH` or full paths.
    - *Environment*: the packages of the pml_envs environment the window runs from, against the suite on pml_envs
      `main`: installed, the pin after an update, and whether each is current, has an update, or was installed by
      hand (another branch, a checkout). It also shows the torch build and whether it sees CUDA, and the other
@@ -69,12 +66,13 @@ uv run studio   # or lab4
    2. *Destination*: type a BioHPC folder or **Browse...**. A missing folder is made when its parent exists.
    3. *Metadata*: the Lab4 key (experimenter, experiment group, subject, session start, device), label, weight,
       notes and extra fields. Signed in, the choices come from Lab4. A new subject asks for its Subject fields.
-   4. *Processing*: tick **Process .mesc units overnight** to run the ASAP7 spine pipeline (`mbo asap7`) on BioHPC.
-      Pick the units (movies with enough frames) and set the channel, first frame, MAD threshold and detrend window.
+   4. *Processing*: tick **Run vnoiser on the .mesc files first** to run `mbo vnoiser --recommended --register` on
+      each `.mesc` in the sources before sending: every scan without a registration file is registered with
+      fastophys, then vnoiser writes its traces and events. A session takes minutes on a laptop CPU.
 
-   **Send** copies each source with `<name>.lab4.json` beside it. With processing on, it then checks each `.mesc`
-   landed whole and submits one SLURM job per unit. Results go to `masknmf_asap7/<unit>_detrend_<time>/` beside the
-   `.mesc`. **Check** gets job states from `sacct`.
+   **Send** copies each source with `<name>.lab4.json` beside it. With processing on, it first runs vnoiser on each
+   `.mesc` and then sends its `<name>_processed/` folder (registration files, vnoiser results) with it; a failed run
+   sends nothing. The output of each run is in `processing/` among the app's files.
 4. **Browse storage.** List BioHPC folders and see which items have metadata. Select one to attach metadata.
    **Scan** catalogs a folder and everything under it. Double-click a folder to enter it, or a dataset to open it.
    Select an `.h5` (from `lab4.convert`) to **Register in Lab4**; new experiment groups, subjects and sessions are
@@ -183,7 +181,7 @@ Under `~/.imgui_lab4_interface/` (or `IMGUI_LAB4_HOME`):
 | `logs/` | viewer output |
 | `launched.json` | programs the Studio started, for Processes |
 | `opened.json` | paths opened from Open data |
-| `jobs.json` | submitted processing jobs |
+| `processing/` | the output of each vnoiser run before a transfer |
 | `staged.json` | on the website: each folder in staging and its recording |
 
 ## Development database
@@ -221,5 +219,5 @@ Nothing is deleted, moved or renamed on BioHPC. Every action that writes data or
 | Human slices: Delete, Reset rows | rows in `slices.sqlite` | Delete rows?, Reset rows? |
 
 Editing a cell saves it on Enter. The app's own files (`settings.json`, `recent.json`, `window.ini`,
-`catalog.sqlite`, `logs/`, `jobs.json`) are written without asking. A `slices.sqlite` from an older version is kept
+`catalog.sqlite`, `logs/`, `processing/`) are written without asking. A `slices.sqlite` from an older version is kept
 as `slices.v<N>.sqlite`.

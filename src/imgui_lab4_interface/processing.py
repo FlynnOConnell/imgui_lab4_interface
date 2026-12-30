@@ -1,25 +1,22 @@
-"""Overnight processing: list a .mesc's units and submit one SLURM job per unit running `mbo asap7` on BioHPC."""
+"""
+Processing before a transfer: `mbo vnoiser --recommended --register` on each .mesc in the sources, which registers
+every scan that has no registration file yet and writes its traces and events into <name>_processed beside the file;
+the transfer then sends that folder with the .mesc. Also the .mesc header reading the Results and raw-data pages use.
+"""
 
-import dataclasses
-import json
-import posixpath
-import re
 import shlex
-from datetime import datetime
+import subprocess
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 import h5py
 
-from imgui_lab4_interface.config import Settings, data_dir
-from imgui_lab4_interface.storage import Storage
-
 SUFFIX_MESC = ".mesc"
 ROLE_MEASUREMENT = "measurement"
 # MEScan MethodTypes that are movies: unset, time series, chessboard, ribbons
 METHODS_MOVIE = (0, 1, 8, 9, 10)
-NAME_RESULTS = "masknmf_asap7"
-FIELDS_SACCT = "JobID,State,Elapsed,ExitCode"
+# pml_utilities writes what it makes from <name>.mesc into <name>_processed beside it
+SUFFIX_PROCESSED = "_processed"
 
 
 class MescUnit(NamedTuple):
@@ -45,37 +42,6 @@ class MescUnit(NamedTuple):
     @property
     def seconds(self) -> Optional[float]:
         return self.frames / self.fs if self.fs else None
-
-
-@dataclasses.dataclass
-class Asap7Params:
-    """`mbo asap7` settings; defaults match the detrend notebook. channel is 1-based."""
-
-    channel: int = 1
-    first_frame: int = 200
-    mad_correlation_threshold: float = 0.6
-    detrend_window_s: float = 0.3
-
-    def problems(self) -> list[str]:
-        found = []
-        if self.channel < 1:
-            found.append("channel starts at 1")
-        if self.first_frame < 0:
-            found.append("first frame must be 0 or more")
-        if not 0 < self.mad_correlation_threshold <= 1:
-            found.append("MAD threshold must be between 0 and 1")
-        if self.detrend_window_s <= 0:
-            found.append("detrend window must be over 0 s")
-        return found
-
-
-class Job(NamedTuple):
-    """A unit to process: the local .mesc, its BioHPC path, the unit, and the run folder."""
-
-    local: str
-    mesc: str
-    unit: str
-    dir_save: str
 
 
 def read_attr(group: h5py.Group, name: str, default=None):
@@ -122,16 +88,6 @@ def number(name: str) -> tuple[int, str]:
     return (int(tail), name) if tail.isdigit() else (1 << 30, name)
 
 
-def is_runnable(unit: MescUnit, params: Asap7Params) -> bool:
-    """Whether unit is a movie with a frame rate and frames past first_frame."""
-    return (
-        unit.role in (ROLE_MEASUREMENT, "")
-        and unit.method in METHODS_MOVIE
-        and unit.fs is not None
-        and unit.frames > params.first_frame
-    )
-
-
 def find_mesc(sources: list[Path]) -> list[tuple[Path, str]]:
     """Every .mesc in sources, folders searched, with its path relative to the destination."""
     found = []
@@ -146,159 +102,73 @@ def find_mesc(sources: list[Path]) -> list[tuple[Path, str]]:
     return found
 
 
-def dir_save(mesc: str, unit: str, when: datetime) -> str:
-    """The run folder for unit, beside the .mesc: <folder>/masknmf_asap7/<unit>_detrend_<when>."""
-    return f"{posixpath.dirname(mesc)}/{NAME_RESULTS}/{unit.replace('/', '_')}_detrend_{when:%Y%m%d_%H%M%S}"
+def processed_folder(mesc: Path) -> Path:
+    """Where mbo writes what it makes from mesc, registration files and vnoiser results among them."""
+    return mesc.with_name(f"{mesc.stem}{SUFFIX_PROCESSED}")
 
 
-def remote_path(path: str) -> str:
-    """Quote path for the remote shell, keeping a leading ~/ as $HOME."""
-    if path.startswith("~/"):
-        return f'"$HOME"/{shlex.quote(path[2:])}'
-    return shlex.quote(path)
+def vnoiser_command(mbo: str, mesc: Path) -> list[str]:
+    """The command that registers each scan of mesc that has no registration file, then runs vnoiser on it."""
+    return [mbo, "vnoiser", str(mesc), "--recommended", "--register"]
 
 
-def cluster_path(settings: Settings, path: str) -> str:
-    """path as BioHPC's nodes see it: mount_base (/biohpc) replaced by cluster_root."""
-    base = "/" + settings.mount_base.strip("/")
-    if path != base and not path.startswith(f"{base}/"):
-        raise ValueError(f"{path} is outside {base}")
-    return settings.cluster_root.rstrip("/") + path[len(base) :]
+class Processing:
+    """
+    Runs vnoiser_command on each .mesc in turn, appending its output to log. Run it on a worker; the window reads
+    its counters.
 
+    Args:
+        mbo (str): The mbo executable
+        mescs (list[Path]): The .mesc files, in order
+        log (Path): The file every command's output is appended to
+    """
 
-def sbatch_command(settings: Settings, job: Job, params: Asap7Params) -> str:
-    """Shell command that makes the run folder and submits job; prints the job id."""
-    dir_asap7 = settings.dir_asap7.rstrip("/")
-    mesc = cluster_path(settings, job.mesc)
-    dir_run = cluster_path(settings, job.dir_save)
-    options = [
-        "--parsable",
-        f"--job-name=asap7_{posixpath.basename(job.unit)}",
-        f"--partition={settings.partition}",
-        f"--output={dir_run}/logs/slurm_%j.out",
-    ]
-    if settings.gres.strip():
-        options.append(f"--gres={settings.gres.strip()}")
-    if settings.email.strip():
-        options += ["--mail-type=END,FAIL", f"--mail-user={settings.email.strip()}"]
-    arguments = [
-        mesc,
-        job.unit,
-        str(params.channel),
-        str(params.first_frame),
-        str(params.mad_correlation_threshold),
-        str(params.detrend_window_s),
-        dir_run,
-    ]
-    return " ".join(
-        [
-            "mkdir -p",
-            shlex.quote(f"{dir_run}/logs"),
-            "&& sbatch",
-            *map(shlex.quote, options),
-            remote_path(f"{dir_asap7}/run_asap7.sh"),
-            *map(shlex.quote, arguments),
+    def __init__(self, mbo: str, mescs: list[Path], log: Path):
+        self.mbo = mbo
+        self.mescs = mescs
+        self.log = log
+        self.done = 0
+        self.current = ""
+        self.cancelled = False
+        self.process: Optional[subprocess.Popen] = None
+
+    @property
+    def fraction(self) -> float:
+        return self.done / len(self.mescs) if self.mescs else 0.0
+
+    def run(self) -> list[Path]:
+        """
+        Process every .mesc; the processed folders that exist afterwards.
+
+        Raises:
+            RuntimeError: When a command fails or the run is cancelled; the .mesc after it are not processed
+        """
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        with self.log.open("a", encoding="utf-8") as out:
+            for mesc in self.mescs:
+                if self.cancelled:
+                    raise RuntimeError("processing cancelled")
+                self.current = mesc.name
+                command = vnoiser_command(self.mbo, mesc)
+                out.write(f"$ {shlex.join(command)}\n")
+                out.flush()
+                self.process = subprocess.Popen(
+                    command, stdout=out, stderr=subprocess.STDOUT
+                )
+                code = self.process.wait()
+                if code != 0:
+                    reason = "cancelled" if self.cancelled else f"exit {code}"
+                    raise RuntimeError(
+                        f"mbo vnoiser stopped on {mesc.name} ({reason}); see {self.log}"
+                    )
+                self.done += 1
+        self.current = ""
+        return [
+            folder for folder in map(processed_folder, self.mescs) if folder.is_dir()
         ]
-    )
 
-
-def parse_job_id(output: str) -> str:
-    """The job id sbatch --parsable prints: "123" or "123;cluster"."""
-    match = re.match(r"\s*(\d+)", output)
-    if match is None:
-        raise OSError(f"sbatch printed no job id: {output.strip()!r}")
-    return match.group(1)
-
-
-def check_landed(storage: Storage, records: list[dict]) -> None:
-    """Raise OSError when a .mesc on BioHPC differs in size from the local one."""
-    for mesc, size in {(r["mesc"], r["bytes"]) for r in records}:
-        found = {e.name: e.size for e in storage.listdir(posixpath.dirname(mesc))}
-        name = posixpath.basename(mesc)
-        if found.get(name) != size:
-            raise OSError(
-                f"{mesc} is {found.get(name, 'missing')} bytes on BioHPC, {size} here; not processing it"
-            )
-
-
-def new_record(job: Job, params: Asap7Params) -> dict:
-    """A job as jobs.json keeps it; job_id stays None until sbatch takes it."""
-    return {
-        **job._asdict(),
-        "bytes": Path(job.local).stat().st_size,
-        "params": dataclasses.asdict(params),
-        "chosen_at": datetime.now().isoformat(timespec="seconds"),
-        "job_id": None,
-        "submitted_at": None,
-    }
-
-
-def submit(
-    run, settings: Settings, jobs: list[Job], params: Asap7Params, storage: Storage
-) -> list[dict]:
-    """
-    Save one waiting job per unit to jobs.json, then submit them; any that fail stay waiting.
-
-    run runs a remote shell command and returns its output (SshStorage.run).
-    """
-    records = [new_record(job, params) for job in jobs]
-    save_jobs(load_jobs() + records)
-    return submit_waiting(run, settings, records, storage)
-
-
-def submit_waiting(
-    run, settings: Settings, records: list[dict], storage: Storage
-) -> list[dict]:
-    """Check the files landed, then submit each job, saving its id to jobs.json."""
-    check_landed(storage, records)
-    for record in records:
-        job = Job(record["local"], record["mesc"], record["unit"], record["dir_save"])
-        record["job_id"] = parse_job_id(
-            run(sbatch_command(settings, job, Asap7Params(**record["params"])))
-        )
-        record["submitted_at"] = datetime.now().isoformat(timespec="seconds")
-        save_jobs(
-            [
-                record if entry["dir_save"] == record["dir_save"] else entry
-                for entry in load_jobs()
-            ]
-        )
-    return records
-
-
-def path_jobs() -> Path:
-    return data_dir() / "jobs.json"
-
-
-def load_jobs() -> list[dict]:
-    """Every job chosen on this machine, oldest first, submitted or waiting."""
-    path = path_jobs()
-    if not path.is_file():
-        return []
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return []
-
-
-def save_jobs(jobs: list[dict]) -> None:
-    path = path_jobs()
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(jobs, indent=2))
-    tmp.replace(path)
-
-
-def job_states(run, job_ids: list[str]) -> dict[str, str]:
-    """Each job's SLURM state and elapsed time, e.g. {"123": "COMPLETED 01:02:03"}, from sacct."""
-    job_ids = [job_id for job_id in job_ids if job_id]
-    if not job_ids:
-        return {}
-    out = run(
-        f"sacct -n -X -P --format={FIELDS_SACCT} -j {','.join(map(shlex.quote, job_ids))}"
-    )
-    states = {}
-    for line in out.splitlines():
-        parts = line.split("|")
-        if len(parts) >= 3:
-            states[parts[0]] = f"{parts[1]} {parts[2]}"
-    return states
+    def cancel(self) -> None:
+        """Stop the command running now and skip the rest."""
+        self.cancelled = True
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
