@@ -20,6 +20,7 @@ from imgui_lab4_interface.database import Schema
 from imgui_lab4_interface.hosted import Caller, Host, HostedApp
 
 USERS = {"session=a": (1, "ann"), "session=b": (2, "bo")}
+NAMES = {1: "Ann Lee"}
 
 
 class Website(BaseHTTPRequestHandler):
@@ -34,6 +35,7 @@ class Website(BaseHTTPRequestHandler):
             body = {"authenticated": user is not None}
             if user:
                 body["user"] = {"gitlabUserId": user[0], "username": user[1]}
+                body["user"]["displayName"] = NAMES.get(user[0])
         else:
             body = {"DB_USER": f"lab4_u_{user[0]}"}
         self.send_response(200)
@@ -89,7 +91,7 @@ def test_each_person_gets_their_own_credentials(host):
     for cookie in USERS:
         asyncio.run(host._http(scope(cookie), None, Sent()))
     assert host.started == [
-        (Caller(1, "ann"), {"DB_USER": "lab4_u_1"}),
+        (Caller(1, "Ann Lee"), {"DB_USER": "lab4_u_1"}),
         (Caller(2, "bo"), {"DB_USER": "lab4_u_2"}),
     ]
 

@@ -107,7 +107,19 @@ THEME = idl.Theme.dark().replace(
     border=(EDGE.x, EDGE.y, EDGE.z, 0.8),
     button_face=(CARD.x, CARD.y, CARD.z, 1.0),
     button_face_hover=(CARD_HOVER.x, CARD_HOVER.y, CARD_HOVER.z, 1.0),
+    frame_rounding=0.0,
+    child_rounding=0.0,
 )
+ROUNDINGS = (
+    "window_rounding",
+    "child_rounding",
+    "frame_rounding",
+    "popup_rounding",
+    "scrollbar_rounding",
+    "grab_rounding",
+    "tab_rounding",
+)
+SIZE_SCROLLBAR = 11.0
 
 TITLE_WINDOW = "PML Studio"
 ASSET_SEAHORSE = "images/pml_seahorse.png"
@@ -257,6 +269,14 @@ FILES = (
     ("<name>", "the file or folder, copied as is"),
     (f"<name>{SIDECAR_SUFFIX}", "its metadata: Lab4 key, notes and extra fields"),
 )
+
+
+def square_corners() -> None:
+    """Square every corner in the current imgui context, and thin its scrollbars."""
+    style = imgui.get_style()
+    for name in ROUNDINGS:
+        setattr(style, name, 0.0)
+    style.scrollbar_size = SIZE_SCROLLBAR
 
 
 def draw_wrapped(text: str, color: Optional[imgui.ImVec4] = None) -> None:
@@ -2419,7 +2439,7 @@ class Lab4App:
         em = imgui.get_font_size()
         width = imgui.get_content_region_avail().x
         imgui.push_style_var(imgui.StyleVar_.button_text_align, imgui.ImVec2(0.0, 0.5))
-        imgui.push_style_var(imgui.StyleVar_.frame_rounding, 5.0)
+        imgui.push_style_var(imgui.StyleVar_.frame_rounding, 0.0)
         for key, icon, name in self.pages:
             if not self.shows(key):
                 continue
@@ -5094,6 +5114,7 @@ def run() -> None:
     )
     params.ini_folder_type = hello_imgui.IniFolderType.absolute_path
     params.ini_filename = str(data_dir() / "window.ini")
+    params.callbacks.setup_imgui_style = square_corners
     app.dialog.apply_host_theme(params)
     params.callbacks.show_gui = app.dialog.render
     immapp.run(params)
