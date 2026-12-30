@@ -550,10 +550,15 @@ def test_window_saves_only_to_the_users_folders(
     app.path_browse, app.selected, app.page = "/biohpc/data4/asako", "x.h5", "browse"
     assert any("is not in one of your folders" in p for p in app.problems())
 
-    # a changed list is followed on refresh, and an empty one saves nowhere
+    # a changed list is followed on refresh, and an empty one limits nothing
     with admin_connection() as conn:
         set_folders(conn, [])
     app.submit("refresh", app.db.schema)
     settle(app)
+    # nobody has a list before their first sign-in to the website
+    app.dest = "/biohpc/data4/asako"
+    app.check_destination()
+    settle(app)
     app.page = "transfer"
-    assert any("you have no Lab4 folder" in p for p in app.problems())
+    assert app.folders is None
+    assert app.problems() == []

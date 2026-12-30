@@ -722,8 +722,11 @@ class Lab4App:
 
     @property
     def folders(self) -> Optional[list[str]]:
-        """The BioHPC folders this user may save to; None when signed out or the server keeps no list."""
-        return None if self.schema is None else self.schema.folders
+        """
+        The BioHPC folders this user may save to; None when nothing is limited: signed out, or no list yet, which the
+        user's first sign-in to the Lab4 website makes.
+        """
+        return (self.schema.folders or None) if self.schema is not None else None
 
     def destinations(self) -> list:
         """[path, description] of the folders Transfer offers: the user's Lab4 folders, else those in Settings."""

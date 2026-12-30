@@ -1,7 +1,10 @@
 from concurrent.futures import wait
 
+import pytest
+
 from imgui_lab4_interface import Settings
 from imgui_lab4_interface.app import Lab4App
+from imgui_lab4_interface.database import Schema
 
 
 def settle(app: Lab4App) -> None:
@@ -76,3 +79,15 @@ def test_picker_lists_folders_only_and_starts_where_a_new_folder_would_go(
     settle(app)
     assert app.picker_path == "/biohpc/data2"
     assert [e.name for e in app.picker_entries] == ["M230"]
+
+
+def test_a_user_without_a_folder_list_saves_as_before(tmp_path, monkeypatch):
+    app = transfer_app(tmp_path, monkeypatch)
+    app.schema = Schema("ann", {}, {}, [], [], folders=[])
+    app.follow_folders()
+    app.storage.mkdir("/biohpc/data2/new")
+    assert (tmp_path / "mount" / "data2" / "new").is_dir()
+    app.schema.folders = ["/biohpc/data2/ann"]
+    app.follow_folders()
+    with pytest.raises(PermissionError):
+        app.storage.mkdir("/biohpc/data2/other")

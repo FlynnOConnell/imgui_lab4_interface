@@ -85,7 +85,8 @@ column a choice. A subject column that is NOT NULL without a default is required
 Recording key is hardcoded, so both the dev fixtures' and `lab4.tables`' subject columns work.
 
 `Schema.folders` holds the BioHPC folders the user may save to, from `lab4_ops.my_folders()`, or None on a server
-without it (before Lab4's migration 0006), where nothing is limited. `follow_folders` hands the list to the storage,
+without it (before Lab4's migration 0006). There, and for a user whose list is empty until their first sign-in to the
+website, the desktop window limits nothing; the website's window saves nowhere without a list. `follow_folders` hands the list to the storage,
 whose three writes raise `PermissionError` outside it; the pages check the same list first and show the reason. Other
 programs, and this one signed out, still write wherever the mount or ssh account can.
 
