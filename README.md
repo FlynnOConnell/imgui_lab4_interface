@@ -71,8 +71,8 @@ uv run studio   # or lab4
       fastophys, then vnoiser writes its traces and events. A session takes minutes on a laptop CPU.
 
    **Send** copies each source with `<name>.lab4.json` beside it. With processing on, it first runs vnoiser on each
-   `.mesc` and then sends its `<name>_processed/` folder (registration files, vnoiser results) with it; a failed run
-   sends nothing. The output of each run is in `processing/` among the app's files.
+   `.mesc` and then sends its `<name>_processed/` folder (registration files, vnoiser results) with it; a `.mesc`
+   vnoiser fails on is sent without them, and the status line names it. The output of each run is in `processing/` among the app's files.
 4. **Browse storage.** List BioHPC folders and see which items have metadata. Select one to attach metadata.
    **Scan** catalogs a folder and everything under it. Double-click a folder to enter it, or a dataset to open it.
    Select an `.h5` (from `lab4.convert`) to **Register in Lab4**; new experiment groups, subjects and sessions are
