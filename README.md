@@ -1,6 +1,6 @@
 # PML Studio
 
-The PML lab's desktop app (package `imgui_lab4_interface`): open imaging data in mbo, copy data to BioHPC with Lab4
+The PML lab's desktop app (package `imgui_lab4_interface`): open imaging data, copy data to BioHPC with Lab4
 metadata, register recordings in the Lab4 database, and watch the CPU, memory, GPUs and programs on this computer. Built on [imgui-bundle](https://github.com/pthom/imgui_bundle) and
 [imgui_data_loader](https://github.com/FlynnOConnell/imgui_data_loader).
 
@@ -34,8 +34,8 @@ uv run studio   # or lab4
 ## Use
 
 1. **Open data** (Overview) replaces mbo's file selection window. **Open file**, **Open folder** or a pasted path
-   opens in the viewer for what it holds, the same one Browse and Results use (table below): masknmf results and ROICaT
-   runs in the masknmf viewer, everything else in the Studio viewer (mbo). The line under a pasted path names the
+   opens in the viewer for what it holds, the same one Browse and Results use (table below): fastophys results and ROICaT
+   runs in the fastophys viewer, everything else in the Studio viewer (mbo). The line under a pasted path names the
    viewer. **Open with** instead picks a Studio mode (ROI drawing, vnoiser curation, stack annotation, metadata, the
    `.mesc` trace dashboard) or one viewer for everything. The last five paths are under **Recent**.
 1. **Sign in to Lab4** (header button) only to register recordings or edit them. Download your credentials from the
@@ -84,9 +84,9 @@ uv run studio   # or lab4
    members cannot delete. With a metadata file beside the data, Save can rewrite it with the saved values, keeping its
    extra fields. **Refresh** keeps unsaved edits and takes what others changed elsewhere. Double-click a recording,
    or **Show in Browse**, to list its folder; **Use in the metadata form** copies it to Transfer's and Browse's form.
-6. **Results.** One row per recording and unit, with its frame rate, frames, indicator, the masknmf and vnoiser
+6. **Results.** One row per recording and unit, with its frame rate, frames, indicator, the fastophys and vnoiser
    runs on it and their figures and tables, from every machine. Pick a row to open its data in `mbo`, a run in
-   `masknmf view` or its log, or double-click a result file. **Scan machines** catalogs every machine's folders;
+   `fastophys view` or its log, or double-click a result file. **Scan machines** catalogs every machine's folders;
    `lab4-scan [machine ...]` does the same headless, e.g. from a timer. Units come from `.mesc` headers (read only
    where the file opens in place) and `<recording>__MSession_N_MUnit_N.tif` exports; runs and results are matched
    to them by the recording and unit names in their paths and inputs. A machine that doesn't answer keeps its last
@@ -105,7 +105,7 @@ uv run studio   # or lab4
    ssh it is first copied to `~/.imgui_lab4_interface/cache`, after asking. Rows belong to whoever added them;
    `shobhana` is the admin. *acting as* picks the user. *Read images and ephys* reads the `.mesc` files the slices
    match and each MIES `.nwb` (copied to the cache first over ssh, after asking); a picked slice then shows its scope
-   images, double-click one to open that unit in mbo, and the current-clamp runs recorded on its day, with resting
+   images, double-click one to open that unit, and the current-clamp runs recorded on its day, with resting
    Vm, input resistance and spike count.
 
 Opening a dataset needs the share mounted (ssh can only list) and the viewers set in Settings.
@@ -114,7 +114,7 @@ Opening a dataset needs the share mounted (ssh can only list) and the viewers se
 |------|------------|
 | `tiff`, `tiff-series`, `zarr`, `mesc`, `hdf5`, `suite2p-plane`, `suite2p-run` | `mbo <path>` |
 | `voltage-pf` | `mbo curate <path>` |
-| `masknmf-results`, `masknmf-run`, `roicat-tracking` | `masknmf view <path>` |
+| `masknmf-results`, `masknmf-run`, `roicat-tracking` | `fastophys view <path>` |
 
 ## On the Lab4 website
 
@@ -143,7 +143,7 @@ journalctl -u lab4-studio -f
 ```
 
 Select a file in Browse storage to open it in a tab: the Studio viewer (or double-click), the dashboard for a `.mesc`,
-the stack annotator for a Z-stack. A hidden tab keeps its program and draws nothing. masknmf and voltage results open
+the stack annotator for a Z-stack. A hidden tab keeps its program and draws nothing. fastophys and voltage results open
 only on the desktop. The dashboard and the annotator need pml_utilities newer than 4.1.1.
 
 Viewers read all of `/biohpc` and save only in the user's Lab4 folders; the kernel enforces this, so the machine needs

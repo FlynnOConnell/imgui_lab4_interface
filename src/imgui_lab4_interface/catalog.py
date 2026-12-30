@@ -71,9 +71,9 @@ KINDS = {
     "masknmf-run": (
         "masknmf",
         ["view"],
-        "masknmf run folder: config.json and its results",
+        "fastophys run folder: config.json and its results",
     ),
-    "masknmf-results": ("masknmf", ["view"], "masknmf results file"),
+    "masknmf-results": ("masknmf", ["view"], "fastophys results file"),
     "roicat-tracking": ("masknmf", ["view"], "ROICaT tracking run across sessions"),
     "suite2p-run": ("mbo", [], "suite2p output holding plane folders"),
     "suite2p-plane": ("mbo", [], "suite2p plane folder (ops.npy)"),

@@ -180,7 +180,7 @@ OPENERS = (
         "Auto",
         None,
         [],
-        "the viewer for what the path holds: fastophys for masknmf results and ROICaT runs, the Studio for the rest",
+        "the viewer for what the path holds: fastophys for its results and ROICaT runs, the Studio for the rest",
     ),
     ("Studio", "mbo", [], "imaging data, and suite2p and vnoiser results"),
     (
@@ -217,7 +217,7 @@ OPENERS = (
         "fastophys",
         "masknmf",
         ["view"],
-        "masknmf demixing and classification results, and ROICaT tracking",
+        "fastophys demixing and classification results, and ROICaT tracking",
     ),
 )
 # overview links: icon, name, url, tooltip
@@ -364,8 +364,13 @@ def summarize(kinds: dict) -> str:
 
 
 def summarize_kinds(kinds: dict) -> str:
-    """Counts of catalog kinds in words, e.g. "3 tiff, 1 masknmf run"."""
-    return summarize({kind.replace("-", " "): n for kind, n in kinds.items()})
+    """Counts of catalog kinds in words, e.g. "3 tiff, 1 fastophys run"."""
+    return summarize({name_kind(kind): n for kind, n in kinds.items()})
+
+
+def name_kind(kind: str) -> str:
+    """A catalog kind in words; masknmf is fastophys since its rename."""
+    return kind.replace("masknmf", "fastophys").replace("-", " ")
 
 
 def format_time(timestamp: float) -> str:
@@ -3322,7 +3327,7 @@ class Lab4App:
                         self.open_dataset(path=path, kind=kind)
                 imgui.table_next_column()
                 if kind is not None:
-                    imgui.text_colored(KEY, kind.replace("-", " "))
+                    imgui.text_colored(KEY, name_kind(kind))
                     if item.get("detail"):
                         imgui.same_line()
                         imgui.text_disabled(item["detail"])
@@ -3377,17 +3382,18 @@ class Lab4App:
             if kind is None and is_file:
                 kind = classify_file(self.selected)
             if kind is not None:
-                tool, _, description = KINDS[kind]
                 if has_lab4:
                     imgui.same_line()
-                if imgui.small_button(f"{fa.ICON_FA_EYE}  Open in {tool}"):
+                if imgui.small_button(
+                    f"{fa.ICON_FA_EYE}  {viewers.label_open(kind)}##open"
+                ):
                     self.open_dataset(
                         path=path,
                         kind=kind,
                     )
                 self.draw_other_viewers(path=path, kind=kind)
                 imgui.same_line()
-                imgui.text_disabled(description)
+                imgui.text_disabled(KINDS[kind][2])
             if "sidecar" in self.futures:
                 imgui.text_disabled("reading metadata...")
             elif self.sidecar:
@@ -3549,7 +3555,9 @@ class Lab4App:
         kind = classify_file(posixpath.basename(row["data_path"]))
         if kind is not None:
             imgui.same_line()
-            if imgui.small_button(f"{fa.ICON_FA_EYE}  Open in {KINDS[kind][0]}"):
+            if imgui.small_button(
+                f"{fa.ICON_FA_EYE}  {viewers.label_open(kind)}##open_lab4"
+            ):
                 self.open_dataset(path=row["data_path"], kind=kind)
         imgui.same_line()
         if imgui.small_button(f"{fa.ICON_FA_PEN_TO_SQUARE}  Use in the metadata form"):
@@ -4777,7 +4785,7 @@ class Lab4App:
 
     def draw_raw(self, slice_: dict, files: list[dict]) -> None:
         """
-        The images in the slice's .mesc files, double-click to open one in mbo, and the ephys runs recorded on its day
+        The images in the slice's .mesc files, double-click to open one, and the ephys runs recorded on its day
         (the patient's collection date plus its day).
         """
         em = imgui.get_font_size()
@@ -4802,7 +4810,7 @@ class Lab4App:
                     idl.wrapped_tooltip(
                         f"{image['taken']} · {image['kind']} {image['method']}, {image['objective'] or 'objective not set'}\n"
                         f"{image['width']} x {image['height']} px, {image['frames']} frame(s){comment}\n{image['name']} {image['unit']}\n"
-                        "double-click to open this image in mbo"
+                        "double-click to open this image"
                     )
                     if imgui.is_mouse_double_clicked(imgui.MouseButton_.left):
                         self.open_file(
@@ -5011,14 +5019,17 @@ class Lab4App:
         s = self.settings
         draw_wrapped("Programs that open datasets: a name on PATH or a full path.", DIM)
         if self.begin_form("viewers"):
-            self.row("mbo")
+            self.row("Studio viewer")
             _, s.command_mbo = imgui.input_text_with_hint("##mbo", "mbo", s.command_mbo)
             self.row("fastophys")
             _, s.command_masknmf = imgui.input_text_with_hint(
                 "##fastophys", "fastophys", s.command_masknmf
             )
             imgui.end_table()
-        for name, command in (("mbo", s.command_mbo), ("fastophys", s.command_masknmf)):
+        for name, command in (
+            ("Studio viewer", s.command_mbo),
+            ("fastophys", s.command_masknmf),
+        ):
             found = shutil.which(command)
             imgui.text_colored(OK if found else WARN, f"{name}: {found or 'not found'}")
 

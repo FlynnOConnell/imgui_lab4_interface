@@ -252,7 +252,7 @@ class HostedApp(Lab4App):
         imgui.table_setup_column("recording", imgui.TableColumnFlags_.width_stretch)
         imgui.table_setup_column("size", fixed, 5 * em)
         imgui.table_setup_column("saved", fixed, 8 * em)
-        imgui.table_setup_column("files to keep", fixed, 9 * em)
+        imgui.table_setup_column("intermediates", fixed, 9 * em)
         imgui.table_setup_column("##actions", fixed, 13 * em)
         imgui.table_headers_row()
         for item in self.items:

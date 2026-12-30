@@ -42,6 +42,11 @@ def viewer_for(kind: Optional[str]) -> str:
     return "mbo" if kind is None else KINDS[kind][0]
 
 
+def label_open(kind: str) -> str:
+    """The button that opens kind: "Open" for the Studio viewer, else naming the program."""
+    return "Open" if viewer_for(kind) == "mbo" else "Open in fastophys"
+
+
 def command_open(
     settings: Settings, path: Path, viewer: Optional[str], args: list[str]
 ) -> tuple[str, list[str]]:
